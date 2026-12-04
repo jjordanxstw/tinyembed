@@ -55,6 +55,32 @@ jobs:
       - name: Test
         run: ctest --test-dir build --build-config Release --output-on-failure
 
+  tools:
+    name: Python tools
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.12"
+          enable-cache: true
+          cache-dependency-glob: tools/uv.lock
+      - name: Lint
+        run: |
+          uv run --project tools --locked ruff check tools
+          uv run --project tools --locked ruff format --check tools
+      - name: Build tinyembed-cli and the fixture writer
+        run: |
+          cmake --preset release
+          cmake --build --preset release
+      - name: Test
+        env:
+          # The tests that compare the Python writer with the C code must not be skipped here.
+          TINYEMBED_CLI: ${{ github.workspace }}/build/release/bin/tinyembed-cli
+          TINYEMBED_MAKE_FIXTURE: ${{ github.workspace }}/build/release/bin/make_fixture
+          TINYEMBED_REQUIRE_BINARIES: "1"
+        run: uv run --project tools --locked pytest tools
+
   sanitizers:
     name: Sanitizers (ASan and UBSan)
     runs-on: ubuntu-latest
