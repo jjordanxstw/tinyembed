@@ -48,6 +48,7 @@ known-first-party = [
     "charsmap",
     "export_model",
     "helpers",
+    "make_reference",
     "make_tokenizer_cases",
     "spm_model",
     "temb",
