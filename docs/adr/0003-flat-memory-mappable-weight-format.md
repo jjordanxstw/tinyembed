@@ -1,6 +1,6 @@
 # 3. Flat, memory-mappable weight file format
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-04
 
 ## Context
@@ -38,3 +38,10 @@ file:
   against mismatches.
 - The loader must validate every offset and size before use, which makes it a
   good target for fuzzing later.
+
+## Implementation
+
+[docs/weight-format.md](../weight-format.md) specifies version 1. The
+tokenizer data is stored as named tensors (`tokenizer.*`) in the same table
+as the weights, so one set of bounds, alignment and overlap checks covers
+everything in the file.

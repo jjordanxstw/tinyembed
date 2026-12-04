@@ -38,6 +38,11 @@ proposed ADRs in [adr/](adr/).
 | Thread pool *(planned)* | Splits matrix multiplies across cores | |
 | Quantization *(planned)* | int8 weights with per-row scales | |
 
+Offline tools, written in Python and never used at runtime, live in
+`tools/`. The exporter (`tools/export_model.py`) converts a Hugging Face
+checkpoint into a `.temb` file; see
+[ADR 0004](adr/0004-python-tools-as-a-uv-project.md).
+
 ## Weight file
 
 One `.temb` file holds a model's hyperparameters, weights and tokenizer

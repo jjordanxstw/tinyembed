@@ -10,9 +10,10 @@ standard library. Everything between the model weights and the output
 vector is written from scratch, so every step can be inspected, tested and
 optimised.
 
-> **Status:** early development, in [Phase 1](#roadmap). The model file
-> loader and `tinyembed-cli inspect` work; tokenization and inference do not
-> exist yet. The code samples below show the planned API, which may change.
+> **Status:** early development. Phase 1 is done: models can be exported to a
+> `.temb` file and loaded and inspected in C. Tokenization and inference do
+> not exist yet. The code samples below show the planned API, which may
+> change.
 
 ## Why
 
@@ -56,7 +57,7 @@ tinyembed-cli embed --model multilingual-e5-small.temb "passage: hello world"
 
 - [x] **Phase 0 - Foundations:** CMake build, CLI skeleton, tests,
       sanitizers, CI on Linux, macOS and Windows
-- [ ] **Phase 1 - Weights:** a Python exporter from Hugging Face to a flat,
+- [x] **Phase 1 - Weights:** a Python exporter from Hugging Face to a flat,
       memory-mappable file, and a C loader that validates it
 - [ ] **Phase 2 - Tokenizer:** SentencePiece tokenization in C, checked token
       for token against the Hugging Face tokenizer on Thai and English text
@@ -93,6 +94,21 @@ per-configuration folder, for example `build/dev/bin/Debug/`.
 | `TINYEMBED_SANITIZE` | `OFF` | Build with AddressSanitizer and UBSan |
 | `BUILD_SHARED_LIBS` | `OFF` | Build a shared library instead of a static one |
 
+## Exporting a model
+
+Weights are not stored in this repository. The exporter downloads a model
+from the Hugging Face Hub (no account needed) at a pinned revision and writes
+one `.temb` file ([format](docs/weight-format.md)). It needs
+[uv](https://docs.astral.sh/uv/), which installs the Python dependencies.
+
+```bash
+uv run --project tools tools/export_model.py --output models/multilingual-e5-small.temb
+./build/dev/bin/tinyembed-cli inspect models/multilingual-e5-small.temb
+```
+
+For multilingual-e5-small the file is about 453 MiB: 202 tensors, including
+a 250,002-token vocabulary. `models/` and `*.temb` are ignored by git.
+
 ## Repository layout
 
 ```text
@@ -102,10 +118,10 @@ apps/cli/            tinyembed-cli
 tests/               Test executables, run with CTest
 cmake/               Build templates
 docs/                Architecture overview, weight format and decision records
+tools/               Python exporter (uv project) and its tests; not used at runtime
 ```
 
-A `tools/` folder with the Python exporter and reference scripts arrives in
-Phase 1. See [docs/architecture.md](docs/architecture.md) for the design and
+See [docs/architecture.md](docs/architecture.md) for the design and
 [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 
 ## License
