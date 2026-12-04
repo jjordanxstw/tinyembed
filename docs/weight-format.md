@@ -5,8 +5,9 @@ hyperparameters, the weights and the tokenizer vocabulary. It is designed to
 be memory-mapped and used in place, without parsing or copying
 ([ADR 0003](adr/0003-flat-memory-mappable-weight-format.md)).
 
-The loader in `src/model.c` follows this document. Any change to the layout
-needs a new format version.
+The exporter in `tools/` writes these files and the loader in `src/model.c`
+reads them. Both follow this document, and the tests check that they agree
+byte for byte. Any change to the layout needs a new format version.
 
 ## Conventions
 

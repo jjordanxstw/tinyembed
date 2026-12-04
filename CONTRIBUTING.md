@@ -66,7 +66,17 @@ perf(core): add AVX2 kernel for matrix multiply
 cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 cmake --preset asan && cmake --build --preset asan && ctest --preset asan
 git ls-files '*.c' '*.h' | xargs clang-format --dry-run --Werror
+
+# Python tools: lint, format and tests
+uv run --project tools ruff check tools
+uv run --project tools ruff format --check tools
+uv run --project tools pytest tools
 ```
+
+Some tools tests run the C programs. Point them at a build with
+`TINYEMBED_CLI=build/dev/bin/tinyembed-cli` and
+`TINYEMBED_MAKE_FIXTURE=build/dev/bin/make_fixture`; without these variables
+they are skipped.
 
 ## Definition of done
 

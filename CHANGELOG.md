@@ -24,3 +24,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Windows.
 - `tinyembed-cli inspect`, which prints a model's settings and tensor table.
 - Specification of the `.temb` format in `docs/weight-format.md`.
+- Python exporter (`tools/export_model.py`) that downloads a Hugging Face
+  BERT model with an XLM-RoBERTa tokenizer, such as multilingual-e5-small, at
+  a pinned revision and writes a `.temb` file, with pytest tests.
