@@ -79,10 +79,18 @@ Some tools tests run the C programs. Point them at a build with
 they are skipped.
 
 Generated files are committed and must be regenerated, not edited:
-`src/unicode_data.c` (`tools/gen_unicode_data.py`) and
+`src/unicode_data.c` (`tools/gen_unicode_data.py`),
 `tests/data/tokenizer_cases.tsv` (`tools/make_tokenizer_cases.py`, after
-changing `tests/data/tokenizer_corpus.txt`). The tests that need the exported
-model run when it is at `models/multilingual-e5-small.temb`.
+changing `tests/data/tokenizer_corpus.txt`) and
+`tests/data/forward_reference.txt` (`tools/make_reference.py`). The last two
+need the `reference` dependency group (transformers and PyTorch):
+
+```bash
+uv run --project tools --group reference tools/make_reference.py
+```
+
+The tests that need the exported model run when it is at
+`models/multilingual-e5-small.temb`.
 
 ## Definition of done
 
