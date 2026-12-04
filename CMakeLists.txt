@@ -53,7 +53,7 @@ endif()
 
 configure_file(cmake/version.h.in "${PROJECT_BINARY_DIR}/include/tinyembed/version.h" @ONLY)
 
-set(TINYEMBED_SOURCES src/tinyembed.c src/model.c)
+set(TINYEMBED_SOURCES src/tinyembed.c src/model.c src/unicode_data.c)
 if(WIN32)
     list(APPEND TINYEMBED_SOURCES src/platform_win32.c)
 else()
