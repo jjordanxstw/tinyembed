@@ -9,6 +9,7 @@ import subprocess
 import numpy as np
 import pytest
 
+import charsmap
 import export_model
 import spm_model
 import temb
@@ -30,6 +31,7 @@ E5_CONFIG = {
     "vocab_size": 250037,
 }
 SPECIAL = {"bos": 0, "pad": 1, "eos": 2, "unk": 3}
+CHARSMAP = charsmap.build({chr(0xFF41): "a"})  # FULLWIDTH A becomes a
 SPM_PIECES = [("<unk>", 0.0, 2), ("<s>", 0.0, 3), ("</s>", 0.0, 3), ("▁a", -1.0, 1), ("b", -2.5, 1)]
 
 
@@ -106,7 +108,7 @@ def test_xlmr_vocabulary_rejects_other_models():
 
 def test_tokenizer_tensors():
     vocab = export_model.xlmr_vocabulary(spm_model.parse_model(spm_model_bytes(SPM_PIECES)))
-    tensors = dict(export_model.tokenizer_tensors(vocab, b"\x01\x02"))
+    tensors = dict(export_model.tokenizer_tensors(vocab, CHARSMAP))
     assert list(tensors) == [
         "tokenizer.charsmap",
         "tokenizer.pieces",
@@ -209,7 +211,7 @@ def tiny_model_files(tmp_path):
     (tmp_path / "config.json").write_text(json.dumps(config_dict))
     write_safetensors(tmp_path / "model.safetensors", tiny_weights(config))
     (tmp_path / "sentencepiece.bpe.model").write_bytes(
-        spm_model_bytes(SPM_PIECES, charsmap=b"\x00" * 8)
+        spm_model_bytes(SPM_PIECES, charsmap=CHARSMAP)
     )
     vocab = [
         ["<s>", 0.0],
