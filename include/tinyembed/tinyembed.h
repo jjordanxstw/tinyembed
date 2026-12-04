@@ -214,6 +214,82 @@ TINYEMBED_EXPORT te_status te_tokenize(const te_model *model, const char *text, 
 TINYEMBED_EXPORT te_status te_token_piece(const te_model *model, int32_t id, const char **piece,
                                           size_t *piece_size);
 
+/*
+ * Working memory for running a model: the activations of up to max_tokens
+ * tokens, allocated once by te_context_create, so that the forward pass
+ * itself never allocates. A context is used by one thread at a time; to
+ * embed text on several threads, give each its own context. The model must
+ * outlive its contexts.
+ */
+typedef struct te_context te_context;
+
+/*
+ * Creates a context that runs `model` on sequences of up to `max_tokens`
+ * tokens, special tokens included. 0 means the model's limit,
+ * max_positions - position_offset (512 for multilingual-e5-small); a smaller
+ * value uses less memory and truncates text earlier. Returns
+ * TE_ERR_INVALID_ARGUMENT if max_tokens is 1 or above the model's limit. The
+ * memory used grows linearly with max_tokens: about 15 KiB per token for
+ * multilingual-e5-small. On success `*out_ctx` receives a context to release
+ * with te_context_free; on failure it is set to NULL.
+ */
+TINYEMBED_EXPORT te_status te_context_create(const te_model *model, size_t max_tokens,
+                                             te_context **out_ctx);
+
+/* Releases a context. Accepts NULL. */
+TINYEMBED_EXPORT void te_context_free(te_context *ctx);
+
+/* Returns the longest sequence, in tokens, that `ctx` runs, or 0 if `ctx` is NULL. */
+TINYEMBED_EXPORT size_t te_context_max_tokens(const te_context *ctx);
+
+/*
+ * Computes the embedding of UTF-8 `text` (see docs/forward-pass.md):
+ * tokenizes it like te_tokenize, keeps at most te_context_max_tokens IDs
+ * (the first ones, with the end-of-sequence token last, as Hugging Face
+ * truncation does), runs the encoder, averages the final token vectors and
+ * divides the average by its L2 norm. The text needs no NUL terminator;
+ * `text` may be NULL if `text_size` is 0.
+ *
+ * Writes hidden_size floats (te_model_get_config) to `embedding`, whose
+ * capacity in floats is `embedding_size`; a smaller capacity gives
+ * TE_ERR_BUFFER_TOO_SMALL. Invalid UTF-8 gives TE_ERR_INVALID_ARGUMENT.
+ * Tokenization allocates memory; the forward pass does not.
+ */
+TINYEMBED_EXPORT te_status te_embed(te_context *ctx, const char *text, size_t text_size,
+                                    float *embedding, size_t embedding_size);
+
+/*
+ * Computes the embeddings of `n_texts` texts, the same values that te_embed
+ * gives for each one. Text i has `text_sizes[i]` bytes at `texts[i]`, and
+ * its embedding is written at embeddings + i * hidden_size, so
+ * `embeddings_size` must be at least n_texts * hidden_size floats.
+ *
+ * Texts are packed one after another into passes of up to max_tokens tokens,
+ * and each text attends only to its own tokens, so short texts share one
+ * pass without any padding. If a text fails (for example, invalid UTF-8) the
+ * call returns its error and the contents of `embeddings` are unspecified.
+ */
+TINYEMBED_EXPORT te_status te_embed_batch(te_context *ctx, const char *const *texts,
+                                          const size_t *text_sizes, size_t n_texts,
+                                          float *embeddings, size_t embeddings_size);
+
+/*
+ * Runs the encoder on `n_ids` token IDs and writes the hidden states of every
+ * layer, like Hugging Face's output_hidden_states: n_layers + 1 blocks of
+ * n_ids * hidden_size floats, first the output of the embedding layer, then
+ * the output of each encoder block. The last block holds the final token
+ * vectors, before pooling. This is mainly for checking the forward pass
+ * against a reference implementation.
+ *
+ * The IDs are used as given: nothing is added or truncated. `n_ids` must be
+ * between 1 and te_context_max_tokens and every ID below vocab_size, or the
+ * call returns TE_ERR_INVALID_ARGUMENT. `hidden_states_size` is the capacity
+ * of `hidden_states` in floats; a smaller one than needed gives
+ * TE_ERR_BUFFER_TOO_SMALL.
+ */
+TINYEMBED_EXPORT te_status te_hidden_states(te_context *ctx, const int32_t *ids, size_t n_ids,
+                                            float *hidden_states, size_t hidden_states_size);
+
 #ifdef __cplusplus
 }
 #endif
