@@ -1,0 +1,76 @@
+# Architecture
+
+Parts marked *(planned)* do not exist yet. Open decisions are tracked as
+proposed ADRs in [adr/](adr/).
+
+## Goals
+
+1. Produce the same embeddings as the reference PyTorch model, within a
+   tight tolerance.
+2. Run on CPUs only, with no dependencies beyond the C standard library.
+3. Be fast enough to matter: competitive with ONNX Runtime for single
+   sentences on a laptop.
+4. Be easy to call from other languages through a small, stable C API.
+
+## Non-goals
+
+- Training or fine-tuning
+- GPU support (for now)
+- A general-purpose tensor library. Only what encoder models need is built.
+
+## Components *(planned)*
+
+```text
+  text --> tokenizer --> token IDs --> encoder forward pass --> pooling --> L2 normalize --> vector
+                            ^                   ^
+                            |                   |
+                 vocabulary (from file)   weights (memory-mapped from file)
+```
+
+| Component | Responsibility |
+|---|---|
+| Loader | Memory-maps the weight file and validates its header, tensor table and alignment |
+| Tokenizer | SentencePiece tokenization, special tokens, truncation |
+| Kernels | Matrix multiply, layer norm, GELU, softmax; scalar first, then SIMD |
+| Encoder | Embedding lookup, self-attention and feed-forward blocks |
+| Pooling | Mean pooling over tokens, then L2 normalization |
+| Thread pool | Splits matrix multiplies across cores |
+| Quantization | int8 weights with per-row scales |
+
+## API design
+
+- **Opaque handles:** `te_model` (immutable weights and vocabulary) and,
+  later, `te_context` (per-thread scratch memory).
+- **Error codes:** every fallible function returns a `te_status`; outputs go
+  through pointer arguments.
+- **Caller-owned output:** the caller passes the output buffer and its size.
+- **Thread safety:** a loaded model is read-only and can be shared by
+  threads; each thread uses its own context.
+- **Symbol prefix:** every public symbol starts with `te_` or `TE_`.
+
+## Memory
+
+- Weights are memory-mapped and never copied.
+- Activations live in one arena per context, sized from the maximum sequence
+  length when the context is created.
+- The forward pass does not allocate.
+
+## Verification *(planned)*
+
+A Python reference script in `tools/` runs the Hugging Face model on a test
+corpus and saves token IDs, the output of every layer and the final
+embeddings. The C tests compare against these files layer by layer, so a
+mismatch points straight at the layer that is wrong.
+
+| Check | Tolerance |
+|---|---|
+| Token IDs | Exact match |
+| Per-layer activations (fp32) | Maximum absolute difference below 1e-4 |
+| Final embeddings (fp32) | Cosine similarity above 0.999 |
+| Final embeddings (int8) | Cosine similarity above 0.99 |
+
+## Benchmarks *(planned)*
+
+Reported for short sentences with batch size 1, compared with ONNX Runtime
+and PyTorch on the same CPU: tokens per second, p50 and p95 latency, and peak
+memory.
