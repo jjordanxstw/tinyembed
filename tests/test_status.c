@@ -28,7 +28,7 @@ static void test_status_values_are_stable(void) {
 }
 
 static void test_unknown_status(void) {
-    CHECK(strcmp(te_status_string((te_status)(LAST_STATUS + 1)), "unknown status") == 0);
+    CHECK(strcmp(te_status_string((te_status)1000), "unknown status") == 0);
     CHECK(strcmp(te_status_string((te_status)-1), "unknown status") == 0);
 }
 
