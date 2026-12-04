@@ -35,6 +35,25 @@ def test_layout():
     assert data[4 + trie_size :] == b"b\0"
 
 
+def test_validate_accepts_built_maps():
+    charsmap.validate(charsmap.build(MAPPING))
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (b"\x04\x00", "shorter than its header"),
+        (b"\x00\x00\x00\x00", "trie size 0"),
+        (b"\x06\x00\x00\x00" + bytes(8), "trie size 6"),
+        (b"\x08\x00\x00\x00" + bytes(4), "trie size 8"),
+        (b"\x04\x00\x00\x00" + bytes(4) + b"x", "do not end with NUL"),
+    ],
+)
+def test_validate_rejects_what_the_loader_rejects(data, message):
+    with pytest.raises(ValueError, match=message):
+        charsmap.validate(data)
+
+
 @pytest.mark.parametrize("mapping", [{"": "x"}, {"a\0": "x"}, {"a": "x\0"}])
 def test_build_rejects_invalid_entries(mapping):
     with pytest.raises(ValueError, match="invalid entry"):

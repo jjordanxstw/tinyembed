@@ -121,6 +121,8 @@ def test_tokenizer_tensors():
     assert offsets.dtype == np.dtype("<i4")
     assert [pieces[a:b].decode() for a, b in itertools.pairwise(offsets)] == vocab.pieces
     assert "tokenizer.charsmap" not in dict(export_model.tokenizer_tensors(vocab, b""))
+    with pytest.raises(export_model.ExportError, match="normalization map"):
+        export_model.tokenizer_tensors(vocab, b"\x00" * 8)
 
 
 def test_tokenizer_flags():
