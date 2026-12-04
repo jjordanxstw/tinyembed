@@ -3,7 +3,7 @@ name = "tinyembed-tools"
 version = "0.1.0"
 description = "Exporter and reference scripts for tinyembed (not used at runtime)"
 license = "MIT"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "huggingface-hub>=0.24",
     "numpy>=1.26",
@@ -13,6 +13,10 @@ dependencies = [
 dev = [
     "pytest>=8",
     "ruff>=0.6",
+]
+# Reference implementations, used to generate expected outputs.
+reference = [
+    "transformers>=5.26,<6",
 ]
 
 [tool.uv]
@@ -24,10 +28,10 @@ pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["charsmap", "export_model", "helpers", "spm_model", "temb"]
+known-first-party = ["charsmap", "export_model", "helpers", "make_tokenizer_cases", "spm_model", "temb"]
