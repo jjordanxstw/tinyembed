@@ -10,10 +10,11 @@ standard library. Everything between the model weights and the output
 vector is written from scratch, so every step can be inspected, tested and
 optimised.
 
-> **Status:** early development; Phases 1 and 2 are done. Models can be
-> exported to a `.temb` file, loaded and inspected in C, and text can be
-> tokenized exactly like the Hugging Face tokenizer. Inference does not exist
-> yet. The code samples below show the planned API, which may change.
+> **Status:** early development; Phases 1 to 3 are done. Models can be
+> exported to a `.temb` file and loaded in C, text is tokenized exactly like
+> the Hugging Face tokenizer, and the fp32 forward pass produces embeddings
+> that match PyTorch to within 2e-7 per value. It is plain scalar C on one
+> thread so far; speed is Phase 4. The API may still change.
 
 ## Why
 
@@ -24,34 +25,63 @@ tinyembed goes the other way:
   program, or call it from Go, Rust or Python through its C API.
 - **Built from scratch.** The tokenizer, transformer layers, pooling and
   quantization are all implemented here.
-- **Checked against the reference.** Embeddings are compared with PyTorch
-  (target: cosine similarity above 0.999) and speed is benchmarked against
-  ONNX Runtime.
+- **Checked against the reference.** Token IDs match Hugging Face exactly,
+  and every layer of the forward pass is compared with PyTorch: the
+  embeddings agree to within 2e-7 (cosine similarity 1 - 1e-12). Speed will
+  be benchmarked against ONNX Runtime.
 
 The first target model is
 [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small)
 (MIT license): a 12-layer encoder that produces 384-dimensional embeddings
 and supports Thai, English and about 100 other languages.
 
-## Planned usage
+## Usage
 
 ```c
+#include <stdio.h>
+#include <string.h>
+
 #include <tinyembed/tinyembed.h>
 
-te_model *model = NULL;
-if (te_model_load("multilingual-e5-small.temb", &model) != TE_OK) {
-    /* handle the error */
+int main(void) {
+    te_model *model = NULL;  /* weights and vocabulary, shared by threads */
+    te_context *ctx = NULL;  /* working memory, one per thread */
+    te_status status = te_model_load("models/multilingual-e5-small.temb", &model);
+    if (status == TE_OK) {
+        status = te_context_create(model, 0, &ctx); /* 0: the model's limit, 512 tokens */
+    }
+
+    const char *text = "query: how do I deploy to production?";
+    float embedding[384];
+    if (status == TE_OK) {
+        status = te_embed(ctx, text, strlen(text), embedding, 384);
+    }
+    if (status != TE_OK) {
+        fprintf(stderr, "tinyembed: %s\n", te_status_string(status));
+    }
+
+    te_context_free(ctx);
+    te_model_free(model);
+    return status == TE_OK ? 0 : 1;
 }
-
-float embedding[384];
-te_embed(model, "query: how do I deploy to production?", embedding, 384);
-
-te_model_free(model);
 ```
+
+The embedding is mean-pooled and L2-normalized, so the dot product of two
+embeddings is their cosine similarity. multilingual-e5-small expects a
+`query: ` or `passage: ` prefix on its input (see the model card).
+`te_embed_batch` embeds many texts at once, and `te_hidden_states` returns
+the token vectors of every layer. How the forward pass works, and how it is
+checked, is described in [docs/forward-pass.md](docs/forward-pass.md).
+
+From the command line:
 
 ```bash
-tinyembed-cli embed --model multilingual-e5-small.temb "passage: hello world"
+tinyembed-cli embed models/multilingual-e5-small.temb "query: how do I deploy?" "passage: hello world"
+tinyembed-cli embed --json models/multilingual-e5-small.temb "passage: hello world"
 ```
+
+`embed` prints one line of 384 numbers per text, or a JSON array of arrays
+with `--json`.
 
 ## Roadmap
 
@@ -61,7 +91,7 @@ tinyembed-cli embed --model multilingual-e5-small.temb "passage: hello world"
       memory-mappable file, and a C loader that validates it
 - [x] **Phase 2 - Tokenizer:** SentencePiece tokenization in C, checked token
       for token against the Hugging Face tokenizer on Thai and English text
-- [ ] **Phase 3 - Forward pass (fp32):** embeddings, attention, feed-forward,
+- [x] **Phase 3 - Forward pass (fp32):** embeddings, attention, feed-forward,
       layer norm and mean pooling, matching PyTorch layer by layer
 - [ ] **Phase 4 - Performance:** thread pool, SIMD kernels (AVX2, ARM NEON)
       and int8 quantization, with benchmarks against ONNX Runtime
@@ -112,10 +142,12 @@ uv run --project tools tools/export_model.py --output models/multilingual-e5-sma
 For multilingual-e5-small the file is about 453 MiB: 202 tensors, including
 a 250,002-token vocabulary. `models/` and `*.temb` are ignored by git.
 
-Tests that need the real model (such as the comparison of token IDs with
-Hugging Face) look for it at `models/multilingual-e5-small.temb` and are
-skipped if it is missing. See [docs/tokenizer.md](docs/tokenizer.md) for how
-the tokenizer works and how it is checked.
+Tests that need the real model (the comparison of token IDs with Hugging
+Face, and of every layer with PyTorch) look for it at
+`models/multilingual-e5-small.temb` and are skipped if it is missing. See
+[docs/tokenizer.md](docs/tokenizer.md) and
+[docs/forward-pass.md](docs/forward-pass.md) for how each part works and how
+it is checked.
 
 ## Repository layout
 
