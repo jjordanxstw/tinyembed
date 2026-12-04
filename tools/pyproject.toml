@@ -30,4 +30,4 @@ target-version = "py310"
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["export_model", "helpers", "spm_model", "temb"]
+known-first-party = ["charsmap", "export_model", "helpers", "spm_model", "temb"]
