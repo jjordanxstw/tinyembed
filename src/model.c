@@ -12,6 +12,7 @@
 
 #include "platform.h"
 #include "tinyembed/tinyembed.h"
+#include "tokenizer.h"
 
 _Static_assert(CHAR_BIT == 8, "tinyembed needs 8-bit bytes");
 _Static_assert(sizeof(float) == 4, "tinyembed needs 32-bit IEEE 754 floats");
@@ -74,6 +75,7 @@ struct te_model {
     const te_tensor **by_name; /* sorted by name, for lookups */
     size_t n_tensors;
     te_mapped_file map; /* empty when loaded from memory */
+    te_tokenizer tokenizer;
 };
 
 static uint32_t read_u32(const unsigned char *p) {
@@ -358,8 +360,11 @@ static te_status check_encoder_tensors(const te_model *model) {
     return TE_OK;
 }
 
-/* Checks the tokenizer vocabulary: piece boundaries, piece types and scores. */
-static te_status check_tokenizer(const te_model *model) {
+/*
+ * Checks the tokenizer vocabulary (piece boundaries, piece types and scores)
+ * and builds the tokenizer from it.
+ */
+static te_status init_tokenizer(te_model *model) {
     const te_model_config *c = &model->config;
     const te_tensor *pieces;
     const te_tensor *offsets;
@@ -412,7 +417,8 @@ static te_status check_tokenizer(const te_model *model) {
         type_bytes[c->eos_id] != PIECE_CONTROL || type_bytes[c->pad_id] != PIECE_CONTROL) {
         return TE_ERR_BAD_MODEL;
     }
-    return TE_OK;
+    return te_tokenizer_init(&model->tokenizer, c, pieces, offsets, scores, types,
+                             find_tensor(model, "tokenizer.charsmap"));
 }
 
 /* Parses and validates a whole .temb image into `model`. */
@@ -472,7 +478,7 @@ static te_status parse_model(te_model *model, const unsigned char *data, size_t 
 
     if ((status = check_overlaps(model)) != TE_OK || (status = index_names(model)) != TE_OK ||
         (status = check_encoder_tensors(model)) != TE_OK ||
-        (status = check_tokenizer(model)) != TE_OK) {
+        (status = init_tokenizer(model)) != TE_OK) {
         return status;
     }
     return TE_OK;
@@ -534,6 +540,7 @@ void te_model_free(te_model *model) {
     if (model == NULL) {
         return;
     }
+    te_tokenizer_free(&model->tokenizer);
     free(model->tensors);
     free(model->by_name);
     te_unmap_file(&model->map);
@@ -571,4 +578,33 @@ te_status te_model_find_tensor(const te_model *model, const char *name,
     }
     *out_tensor = find_tensor(model, name);
     return *out_tensor != NULL ? TE_OK : TE_ERR_NOT_FOUND;
+}
+
+te_status te_tokenize(const te_model *model, const char *text, size_t text_size, int32_t *ids,
+                      size_t max_ids, size_t *n_ids) {
+    if (n_ids == NULL) {
+        return TE_ERR_INVALID_ARGUMENT;
+    }
+    *n_ids = 0;
+    if (model == NULL || (text == NULL && text_size > 0) || (ids == NULL && max_ids > 0)) {
+        return TE_ERR_INVALID_ARGUMENT;
+    }
+    return te_tokenizer_encode(&model->tokenizer, (const unsigned char *)text, text_size, ids,
+                               max_ids, n_ids);
+}
+
+te_status te_token_piece(const te_model *model, int32_t id, const char **piece,
+                         size_t *piece_size) {
+    if (piece == NULL || piece_size == NULL) {
+        return TE_ERR_INVALID_ARGUMENT;
+    }
+    *piece = NULL;
+    *piece_size = 0;
+    if (model == NULL || id < 0 || (uint32_t)id >= model->config.n_tokens) {
+        return TE_ERR_INVALID_ARGUMENT;
+    }
+    const te_tokenizer *tok = &model->tokenizer;
+    *piece = (const char *)tok->pieces + tok->offsets[id];
+    *piece_size = tok->offsets[id + 1] - tok->offsets[id];
+    return TE_OK;
 }

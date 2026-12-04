@@ -50,7 +50,9 @@ typedef enum te_status {
     /* The data is well formed but uses a feature this build does not support. */
     TE_ERR_UNSUPPORTED = 13,
     /* A lookup found nothing. */
-    TE_ERR_NOT_FOUND = 14
+    TE_ERR_NOT_FOUND = 14,
+    /* The output buffer is too small; the required size is reported. */
+    TE_ERR_BUFFER_TOO_SMALL = 15
 } te_status;
 
 /* Element type of a tensor. The numeric values match the .temb file format. */
@@ -186,6 +188,31 @@ TINYEMBED_EXPORT te_status te_model_tensor_at(const te_model *model, size_t inde
  */
 TINYEMBED_EXPORT te_status te_model_find_tensor(const te_model *model, const char *name,
                                                 const te_tensor **out_tensor);
+
+/*
+ * Splits UTF-8 text into token IDs, the same IDs the model's Hugging Face
+ * tokenizer gives (see docs/tokenizer.md): the beginning-of-sequence token,
+ * the pieces of the text, then the end-of-sequence token. Special tokens
+ * written in the text, such as "<mask>", become their IDs. The text needs no
+ * NUL terminator; `text` may be NULL if `text_size` is 0.
+ *
+ * Up to `max_ids` IDs are written to `ids` and `*n_ids` receives the full
+ * count. If that is more than `max_ids`, the call returns
+ * TE_ERR_BUFFER_TOO_SMALL, so a caller can pass max_ids = 0 to ask for the
+ * size. Invalid UTF-8 gives TE_ERR_INVALID_ARGUMENT. Nothing is truncated to
+ * the model's maximum sequence length. Safe to call from several threads on
+ * one model.
+ */
+TINYEMBED_EXPORT te_status te_tokenize(const te_model *model, const char *text, size_t text_size,
+                                       int32_t *ids, size_t max_ids, size_t *n_ids);
+
+/*
+ * Gets the text of token `id` as UTF-8, not NUL-terminated, valid until
+ * te_model_free. Word starts are written as U+2581. Returns
+ * TE_ERR_INVALID_ARGUMENT if `id` is not below n_tokens.
+ */
+TINYEMBED_EXPORT te_status te_token_piece(const te_model *model, int32_t id, const char **piece,
+                                          size_t *piece_size);
 
 #ifdef __cplusplus
 }
