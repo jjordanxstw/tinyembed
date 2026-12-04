@@ -18,6 +18,7 @@ if(PROJECT_IS_TOP_LEVEL)
     set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/lib")
 endif()
 
+option(TINYEMBED_BUILD_TESTS "Build the test suite" ${PROJECT_IS_TOP_LEVEL})
 option(TINYEMBED_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(TINYEMBED_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
@@ -73,6 +74,11 @@ if(NOT BUILD_SHARED_LIBS)
 endif()
 
 tinyembed_set_warnings(tinyembed)
+
+if(TINYEMBED_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
 
 install(TARGETS tinyembed
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
