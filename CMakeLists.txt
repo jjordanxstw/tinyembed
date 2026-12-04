@@ -84,6 +84,11 @@ if(NOT BUILD_SHARED_LIBS)
     target_compile_definitions(tinyembed PUBLIC TINYEMBED_STATIC_DEFINE)
 endif()
 
+# Functions such as erf and exp live in a separate math library on Unix-like systems.
+if(NOT MSVC)
+    target_link_libraries(tinyembed PRIVATE m)
+endif()
+
 tinyembed_set_warnings(tinyembed)
 
 if(TINYEMBED_BUILD_CLI)
