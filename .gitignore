@@ -1,0 +1,34 @@
+# CMake build trees
+/build/
+/out/
+CMakeUserPresets.json
+
+# Compiled objects
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+
+# clangd
+/.cache/
+
+# Model weights and exported files (download or export locally)
+/models/
+*.bin
+*.safetensors
+*.gguf
+*.temb
+
+# Python tooling (tools/)
+__pycache__/
+.venv/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
