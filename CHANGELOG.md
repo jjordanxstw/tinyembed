@@ -45,7 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/tokenizer.md` and decision records 0005 and 0006.
 - CI job that exports the real model (with the Hugging Face download cached)
   and runs the whole test suite with sanitizers, the model tests included.
+- Reference generator (`tools/make_reference.py`) that runs the PyTorch model
+  on Thai and English texts and saves token IDs, a sketch of every layer's
+  hidden states and the embeddings to `tests/data/forward_reference.txt`;
+  decision record 0007.
 
 ### Changed
 
 - The Python tools need Python 3.11 or newer (transformers 5 requires it).
+- The `reference` dependency group of the Python tools includes PyTorch, from
+  its CPU-only package index.
