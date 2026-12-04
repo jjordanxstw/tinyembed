@@ -78,6 +78,12 @@ Some tools tests run the C programs. Point them at a build with
 `TINYEMBED_MAKE_FIXTURE=build/dev/bin/make_fixture`; without these variables
 they are skipped.
 
+Generated files are committed and must be regenerated, not edited:
+`src/unicode_data.c` (`tools/gen_unicode_data.py`) and
+`tests/data/tokenizer_cases.tsv` (`tools/make_tokenizer_cases.py`, after
+changing `tests/data/tokenizer_corpus.txt`). The tests that need the exported
+model run when it is at `models/multilingual-e5-small.temb`.
+
 ## Definition of done
 
 - [ ] Tests cover the change, in their own `test:` commit

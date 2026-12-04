@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import charsmap
 import export_model
 import temb
 
@@ -90,11 +91,20 @@ def fixture_vocabulary() -> export_model.Vocabulary:
     )
 
 
+# The normalization map of the C fixture (see charsmap_entries in tests/fixture.c).
+FIXTURE_CHARSMAP = {
+    "o" + chr(0x308): "o",  # o followed by COMBINING DIAERESIS
+    chr(0xA0): " ",  # NO-BREAK SPACE
+    chr(0x200B): "",  # ZERO WIDTH SPACE
+    chr(0xFF45): "e",  # FULLWIDTH LATIN SMALL LETTER E
+    chr(0xFF48): "h",  # FULLWIDTH LATIN SMALL LETTER H
+}
+
+
 def fixture_tensors() -> list[tuple[str, np.ndarray]]:
     """All tensors of the C test fixture, in the same order."""
-    charsmap = bytes(range(16))
     return fixture_weights(FIXTURE_CONFIG) + export_model.tokenizer_tensors(
-        fixture_vocabulary(), charsmap
+        fixture_vocabulary(), charsmap.build(FIXTURE_CHARSMAP)
     )
 
 

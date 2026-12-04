@@ -29,3 +29,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a pinned revision and writes a `.temb` file, with pytest tests.
 - CI job that lints and tests the Python tools, including byte-for-byte
   comparison of the Python writer with the C test fixture.
+- Tokenizer (`te_tokenize`, `te_token_piece`) that reproduces the Hugging Face
+  tokenizer of XLM-RoBERTa models: special tokens, per-grapheme normalization
+  with the SentencePiece map, whitespace and `▁` splitting, and unigram
+  Viterbi segmentation. It matches transformers' `AutoTokenizer` on a Thai and
+  English corpus.
+- `TE_ERR_BUFFER_TOO_SMALL` status code.
+- `tinyembed-cli tokenize`, which prints the token IDs and pieces of a text.
+- Generators for the tokenizer's Unicode table (`tools/gen_unicode_data.py`)
+  and for the expected token IDs (`tools/make_tokenizer_cases.py`), and a
+  SentencePiece normalization map builder for test fixtures
+  (`tools/charsmap.py`).
+- `TINYEMBED_TEST_MODEL` and `TINYEMBED_REQUIRE_TEST_MODEL` CMake options for
+  tests that need the exported model.
+- `docs/tokenizer.md` and decision records 0005 and 0006.
+
+### Changed
+
+- The Python tools need Python 3.11 or newer (transformers 5 requires it).

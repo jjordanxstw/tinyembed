@@ -12,11 +12,12 @@ add_library(tinyembed_test_support STATIC test_util.c fixture.c)
 tinyembed_test_settings(tinyembed_test_support)
 
 # Adds a test executable built from tests/test_<name>.c and registers it with CTest.
+# Extra arguments are passed to the test program.
 function(tinyembed_add_test name)
     add_executable(test_${name} test_${name}.c)
     target_link_libraries(test_${name} PRIVATE tinyembed::tinyembed tinyembed_test_support)
     tinyembed_test_settings(test_${name})
-    add_test(NAME ${name} COMMAND test_${name})
+    add_test(NAME ${name} COMMAND test_${name} ${ARGN})
 endfunction()
 
 tinyembed_add_test(version)
@@ -24,6 +25,15 @@ tinyembed_add_test(status)
 tinyembed_add_test(loader)
 tinyembed_add_test(corrupt)
 tinyembed_add_test(model_file)
+tinyembed_add_test(tokenizer)
+
+# Compares token IDs on the real model with the Hugging Face tokenizer (skipped without the model).
+if(TINYEMBED_REQUIRE_TEST_MODEL)
+    set(require_model --require)
+endif()
+tinyembed_add_test(tokenizer_model "${CMAKE_CURRENT_SOURCE_DIR}/data/tokenizer_cases.tsv"
+    "${TINYEMBED_TEST_MODEL}" ${require_model})
+set_tests_properties(tokenizer_model PROPERTIES SKIP_RETURN_CODE 77)
 
 if(TARGET tinyembed-cli)
     add_test(NAME cli_version COMMAND tinyembed-cli --version)
@@ -58,4 +68,10 @@ if(TARGET tinyembed-cli)
         "-DEXPECT_STDERR_REGEX=inspect needs exactly one model file")
     tinyembed_add_cli_test(cli_inspect_rejects_two_files "inspect,a.temb,b.temb" 2
         "-DEXPECT_STDERR_REGEX=inspect needs exactly one model file")
+    tinyembed_add_cli_test(cli_tokenize "tokenize,cli_fixture.temb,hello world" 0
+        "-DEXPECT_STDOUT_FILE=${CMAKE_CURRENT_SOURCE_DIR}/data/tokenize_fixture.txt")
+    tinyembed_add_cli_test(cli_tokenize_needs_text "tokenize,cli_fixture.temb" 2
+        "-DEXPECT_STDERR_REGEX=tokenize needs a model file and a text")
+    tinyembed_add_cli_test(cli_tokenize_missing_file "tokenize,does_not_exist.temb,hello" 1
+        "-DEXPECT_STDERR_REGEX=cannot load 'does_not_exist.temb'")
 endif()

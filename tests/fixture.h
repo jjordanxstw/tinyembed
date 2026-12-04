@@ -64,7 +64,6 @@
 #define FX_EOS_ID 2u
 #define FX_UNK_ID 3u
 #define FX_TOKENIZER_FLAGS 7u
-#define FX_CHARSMAP_SIZE 16u
 
 /* A model image in a 64-byte aligned buffer. */
 typedef struct fixture {
@@ -101,6 +100,9 @@ size_t fixture_entry_offset(const fixture *f, size_t index);
 
 /* Value the fixture stores at element `element` of f32 tensor `index`. */
 float fixture_f32_value(size_t index, size_t element);
+
+/* The fixture's tokenizer.charsmap: a small SentencePiece normalization map. */
+const unsigned char *fixture_charsmap(size_t *size);
 
 /* Pieces of the fixture vocabulary, in token ID order (UTF-8). */
 extern const char *const fixture_pieces[FX_N_TOKENS];

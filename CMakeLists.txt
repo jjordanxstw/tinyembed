@@ -22,6 +22,9 @@ option(TINYEMBED_BUILD_TESTS "Build the test suite" ${PROJECT_IS_TOP_LEVEL})
 option(TINYEMBED_BUILD_CLI "Build the tinyembed-cli tool" ${PROJECT_IS_TOP_LEVEL})
 option(TINYEMBED_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(TINYEMBED_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+set(TINYEMBED_TEST_MODEL "${PROJECT_SOURCE_DIR}/models/multilingual-e5-small.temb" CACHE FILEPATH
+    "Exported model for the tests that need real weights; they are skipped if it is missing")
+option(TINYEMBED_REQUIRE_TEST_MODEL "Fail, instead of skipping, tests whose model is missing" OFF)
 
 include(GNUInstallDirs)
 include(GenerateExportHeader)
@@ -53,7 +56,7 @@ endif()
 
 configure_file(cmake/version.h.in "${PROJECT_BINARY_DIR}/include/tinyembed/version.h" @ONLY)
 
-set(TINYEMBED_SOURCES src/tinyembed.c src/model.c)
+set(TINYEMBED_SOURCES src/tinyembed.c src/model.c src/tokenizer.c src/unicode_data.c)
 if(WIN32)
     list(APPEND TINYEMBED_SOURCES src/platform_win32.c)
 else()

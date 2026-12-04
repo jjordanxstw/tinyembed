@@ -49,6 +49,123 @@ static const unsigned char piece_types[FX_N_TOKENS] = {
     PIECE_CONTROL, PIECE_CONTROL, PIECE_CONTROL, PIECE_UNKNOWN, PIECE_NORMAL, PIECE_NORMAL,
     PIECE_NORMAL,  PIECE_NORMAL,  PIECE_NORMAL,  PIECE_NORMAL,  PIECE_NORMAL, PIECE_CONTROL};
 
+/*
+ * The fixture's normalization map, in key order. fixture_charsmap() encodes it
+ * as a darts-clone double-array trie with the same algorithm as
+ * tools/charsmap.py, so the Python tests can check that both agree.
+ */
+static const struct {
+    const char *key;
+    const char *value;
+} charsmap_entries[] = {
+    {"o\xcc\x88", "o"},    /* o followed by U+0308 COMBINING DIAERESIS */
+    {"\xc2\xa0", " "},     /* U+00A0 NO-BREAK SPACE */
+    {"\xe2\x80\x8b", ""},  /* U+200B ZERO WIDTH SPACE */
+    {"\xef\xbd\x85", "e"}, /* U+FF45 FULLWIDTH LATIN SMALL LETTER E */
+    {"\xef\xbd\x88", "h"}, /* U+FF48 FULLWIDTH LATIN SMALL LETTER H */
+};
+
+#define CHARSMAP_MAX_UNITS 1024
+#define CHARSMAP_MAX_NODES 32
+
+typedef struct trie_node {
+    int child[256]; /* node index, or -1 */
+    long value;     /* offset of the replacement, or -1 */
+} trie_node;
+
+typedef struct charsmap_builder {
+    trie_node nodes[CHARSMAP_MAX_NODES];
+    int n_nodes;
+    uint32_t units[CHARSMAP_MAX_UNITS];
+    unsigned char used[CHARSMAP_MAX_UNITS];
+    size_t n_units;
+} charsmap_builder;
+
+static int new_node(charsmap_builder *b) {
+    trie_node *node = &b->nodes[b->n_nodes];
+    for (int i = 0; i < 256; i++) {
+        node->child[i] = -1;
+    }
+    node->value = -1;
+    return b->n_nodes++;
+}
+
+/* Places the children of `node`, whose unit is at `position`, as tools/charsmap.py does. */
+static void place(charsmap_builder *b, int node, size_t position) {
+    const trie_node *n = &b->nodes[node];
+    size_t base = 1;
+    for (;;) {
+        int free_slots = 1;
+        for (size_t label = 0; label < 256 && free_slots; label++) {
+            int present = label == 0 ? n->value >= 0 : n->child[label] >= 0;
+            if (present && b->used[base ^ label]) {
+                free_slots = 0;
+            }
+        }
+        if (free_slots) {
+            break;
+        }
+        base++;
+    }
+    b->units[position] |= (uint32_t)(position ^ base) << 10 | (uint32_t)(n->value >= 0) << 8;
+    for (size_t label = 0; label < 256; label++) {
+        int present = label == 0 ? n->value >= 0 : n->child[label] >= 0;
+        if (!present) {
+            continue;
+        }
+        size_t child = base ^ label;
+        b->used[child] = 1;
+        if (child + 1 > b->n_units) {
+            b->n_units = child + 1;
+        }
+        b->units[child] = label == 0 ? 0x80000000u | (uint32_t)n->value : (uint32_t)label;
+    }
+    for (size_t label = 1; label < 256; label++) {
+        if (n->child[label] >= 0) {
+            place(b, n->child[label], base ^ label);
+        }
+    }
+}
+
+const unsigned char *fixture_charsmap(size_t *size) {
+    static unsigned char data[4 + 4 * CHARSMAP_MAX_UNITS + 64];
+    static size_t data_size = 0;
+    if (data_size == 0) {
+        static charsmap_builder b;
+        unsigned char normalized[64];
+        size_t normalized_size = 0;
+        memset(&b, 0, sizeof b);
+        new_node(&b);
+        for (size_t i = 0; i < sizeof charsmap_entries / sizeof charsmap_entries[0]; i++) {
+            int node = 0;
+            for (const char *p = charsmap_entries[i].key; *p != '\0'; p++) {
+                unsigned char c = (unsigned char)*p;
+                if (b.nodes[node].child[c] < 0) {
+                    int created = new_node(&b);
+                    b.nodes[node].child[c] = created;
+                }
+                node = b.nodes[node].child[c];
+            }
+            b.nodes[node].value = (long)normalized_size;
+            size_t len = strlen(charsmap_entries[i].value) + 1;
+            memcpy(normalized + normalized_size, charsmap_entries[i].value, len);
+            normalized_size += len;
+        }
+        b.used[0] = 1;
+        b.n_units = 1;
+        place(&b, 0, 0);
+
+        fx_put_u32(data, (uint32_t)(4 * b.n_units));
+        for (size_t i = 0; i < b.n_units; i++) {
+            fx_put_u32(data + 4 + 4 * i, b.units[i]);
+        }
+        memcpy(data + 4 + 4 * b.n_units, normalized, normalized_size);
+        data_size = 4 + 4 * b.n_units + normalized_size;
+    }
+    *size = data_size;
+    return data;
+}
+
 static size_t add(tensor_spec *specs, size_t n, const char *name, uint32_t dtype, uint32_t rows,
                   uint32_t cols) {
     tensor_spec *s = &specs[n];
@@ -113,7 +230,9 @@ static size_t list_tensors(tensor_spec *specs) {
     }
 
     /* tokenizer.types comes last, so dropping the last entry removes a required tensor. */
-    n = add(specs, n, "tokenizer.charsmap", DTYPE_U8, FX_CHARSMAP_SIZE, 0);
+    size_t charsmap_size;
+    fixture_charsmap(&charsmap_size);
+    n = add(specs, n, "tokenizer.charsmap", DTYPE_U8, (uint32_t)charsmap_size, 0);
     n = add(specs, n, "tokenizer.pieces", DTYPE_U8, pieces_size(), 0);
     n = add(specs, n, "tokenizer.piece_offsets", DTYPE_I32, FX_N_TOKENS + 1, 0);
     n = add(specs, n, "tokenizer.scores", DTYPE_F32, FX_N_TOKENS, 0);
@@ -201,9 +320,9 @@ int fixture_copy(fixture *dst, const fixture *src, size_t size) {
 
 static void write_data(unsigned char *out, size_t index, const tensor_spec *s) {
     if (strcmp(s->name, "tokenizer.charsmap") == 0) {
-        for (uint32_t i = 0; i < FX_CHARSMAP_SIZE; i++) {
-            out[i] = (unsigned char)i;
-        }
+        size_t size;
+        const unsigned char *charsmap = fixture_charsmap(&size);
+        memcpy(out, charsmap, size);
     } else if (strcmp(s->name, "tokenizer.pieces") == 0) {
         size_t pos = 0;
         for (size_t i = 0; i < FX_N_TOKENS; i++) {

@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "tinyembed/tinyembed.h"
@@ -11,11 +12,14 @@ enum { EXIT_OK = 0, EXIT_FAILED = 1, EXIT_USAGE = 2 };
 static void print_usage(FILE *out) {
     fprintf(out, "usage: " PROGRAM " [--help] [--version]\n"
                  "       " PROGRAM " inspect MODEL\n"
+                 "       " PROGRAM " tokenize MODEL TEXT\n"
                  "\n"
                  "Text embedding inference with tinyembed.\n"
                  "\n"
                  "commands:\n"
-                 "  inspect MODEL  print the settings and tensor table of a .temb model file\n");
+                 "  inspect MODEL        print the settings and tensor table of a .temb model "
+                 "file\n"
+                 "  tokenize MODEL TEXT  print the token IDs and pieces of TEXT (UTF-8)\n");
 }
 
 /* Formats a byte count with a binary unit, such as "1.5 MiB". */
@@ -120,9 +124,51 @@ static int cmd_inspect(int argc, char **argv) {
     return EXIT_OK;
 }
 
+static int cmd_tokenize(int argc, char **argv) {
+    if (argc != 2) {
+        fprintf(stderr, PROGRAM ": tokenize needs a model file and a text\n\n");
+        print_usage(stderr);
+        return EXIT_USAGE;
+    }
+    te_model *model = NULL;
+    te_status status = te_model_load(argv[0], &model);
+    if (status != TE_OK) {
+        fprintf(stderr, PROGRAM ": cannot load '%s': %s\n", argv[0], te_status_string(status));
+        return EXIT_FAILED;
+    }
+
+    const char *text = argv[1];
+    size_t n_ids = 0;
+    int32_t *ids = NULL;
+    status = te_tokenize(model, text, strlen(text), NULL, 0, &n_ids);
+    if (status == TE_ERR_BUFFER_TOO_SMALL) {
+        ids = malloc(n_ids * sizeof *ids);
+        status = ids != NULL ? te_tokenize(model, text, strlen(text), ids, n_ids, &n_ids)
+                             : TE_ERR_OUT_OF_MEMORY;
+    }
+    if (status != TE_OK) {
+        fprintf(stderr, PROGRAM ": cannot tokenize: %s\n", te_status_string(status));
+        free(ids);
+        te_model_free(model);
+        return EXIT_FAILED;
+    }
+    for (size_t i = 0; i < n_ids; i++) {
+        const char *piece = "";
+        size_t piece_size = 0;
+        te_token_piece(model, ids[i], &piece, &piece_size);
+        printf("%ld\t%.*s\n", (long)ids[i], (int)piece_size, piece);
+    }
+    free(ids);
+    te_model_free(model);
+    return EXIT_OK;
+}
+
 int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "inspect") == 0) {
         return cmd_inspect(argc - 2, argv + 2);
+    }
+    if (argc >= 2 && strcmp(argv[1], "tokenize") == 0) {
+        return cmd_tokenize(argc - 2, argv + 2);
     }
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
         printf("tinyembed %s\n", te_version());

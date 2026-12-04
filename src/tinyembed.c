@@ -36,6 +36,8 @@ const char *te_status_string(te_status status) {
         return "unsupported feature";
     case TE_ERR_NOT_FOUND:
         return "not found";
+    case TE_ERR_BUFFER_TOO_SMALL:
+        return "output buffer too small";
     }
     return "unknown status";
 }

@@ -10,10 +10,10 @@ standard library. Everything between the model weights and the output
 vector is written from scratch, so every step can be inspected, tested and
 optimised.
 
-> **Status:** early development. Phase 1 is done: models can be exported to a
-> `.temb` file and loaded and inspected in C. Tokenization and inference do
-> not exist yet. The code samples below show the planned API, which may
-> change.
+> **Status:** early development. Models can be exported to a `.temb` file,
+> loaded and inspected in C, and text can be tokenized exactly like the Hugging
+> Face tokenizer. Inference does not exist yet. The code samples below show the
+> planned API, which may change.
 
 ## Why
 
@@ -93,6 +93,8 @@ per-configuration folder, for example `build/dev/bin/Debug/`.
 | `TINYEMBED_WARNINGS_AS_ERRORS` | `OFF` | Treat compiler warnings as errors |
 | `TINYEMBED_SANITIZE` | `OFF` | Build with AddressSanitizer and UBSan |
 | `BUILD_SHARED_LIBS` | `OFF` | Build a shared library instead of a static one |
+| `TINYEMBED_TEST_MODEL` | `models/multilingual-e5-small.temb` | Exported model for the tests that need real weights |
+| `TINYEMBED_REQUIRE_TEST_MODEL` | `OFF` | Fail, instead of skip, those tests when the model is missing |
 
 ## Exporting a model
 
@@ -104,10 +106,16 @@ one `.temb` file ([format](docs/weight-format.md)). It needs
 ```bash
 uv run --project tools tools/export_model.py --output models/multilingual-e5-small.temb
 ./build/dev/bin/tinyembed-cli inspect models/multilingual-e5-small.temb
+./build/dev/bin/tinyembed-cli tokenize models/multilingual-e5-small.temb "query: สวัสดีครับ"
 ```
 
 For multilingual-e5-small the file is about 453 MiB: 202 tensors, including
 a 250,002-token vocabulary. `models/` and `*.temb` are ignored by git.
+
+Tests that need the real model (such as the comparison of token IDs with
+Hugging Face) look for it at `models/multilingual-e5-small.temb` and are
+skipped if it is missing. See [docs/tokenizer.md](docs/tokenizer.md) for how
+the tokenizer works and how it is checked.
 
 ## Repository layout
 
@@ -117,8 +125,8 @@ src/                 Library sources
 apps/cli/            tinyembed-cli
 tests/               Test executables, run with CTest
 cmake/               Build templates
-docs/                Architecture overview, weight format and decision records
-tools/               Python exporter (uv project) and its tests; not used at runtime
+docs/                Architecture, weight format, tokenizer and decision records
+tools/               Python exporter, generators and their tests (uv); not used at runtime
 ```
 
 See [docs/architecture.md](docs/architecture.md) for the design and

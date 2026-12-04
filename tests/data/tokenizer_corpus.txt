@@ -1,0 +1,94 @@
+# Thai and English test sentences for the tokenizer, one per line.
+#
+# tools/make_tokenizer_cases.py turns this file into tokenizer_cases.tsv with
+# the token IDs of the Hugging Face tokenizer. Lines starting with # are
+# comments. Characters that are hard to see are written as tokens:
+#   {SP} space   {TAB} tab   {LF} line feed   {CR} carriage return
+#   {U+200B} any code point   {EMPTY} (alone on a line) the empty string
+
+# English
+Hello world
+The quick brown fox jumps over the lazy dog.
+query: how do I deploy a container to production?
+passage: To deploy a container, build the image, push it to a registry, and update the service.
+Embeddings map sentences to vectors in a 384-dimensional space.
+It's 3:45 p.m. on Friday, 4 December 2026.
+Prices rose by 12.5% (from $1,200 to $1,350).
+E-mail me at someone@example.com or visit https://example.org/docs?page=2&lang=en.
+C++, C#, and F# are programming languages; so is C.
+"Quoted text", 'single quotes', and “curly quotes”.
+don't, won't, can't, I'm, you're
+UPPERCASE lowercase MiXeD CaSe
+1234567890 3.14159 1e-12 0x1F
+A very long word: Pneumonoultramicroscopicsilicovolcanoconiosis
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+# Thai
+สวัสดีครับ ยินดีต้อนรับสู่กรุงเทพมหานคร
+วันนี้อากาศร้อนมาก ฉันจึงอยู่บ้านอ่านหนังสือ
+ร้านกาแฟเปิดตั้งแต่เจ็ดโมงเช้าถึงหกโมงเย็น
+query: วิธีต่ออายุหนังสือเดินทางต้องใช้เอกสารอะไรบ้าง
+passage: ผู้ที่ต้องการต่ออายุหนังสือเดินทางต้องนำบัตรประจำตัวประชาชนไปยื่นที่สำนักงานด้วยตนเอง
+น้ำตาลทรายแดงหนึ่งช้อนโต๊ะ กำลังทำอาหาร
+เขาทำงานเป็นวิศวกรซอฟต์แวร์ที่เชียงใหม่
+ภาษาไทยไม่เว้นวรรคระหว่างคำ แต่เว้นวรรคระหว่างประโยค
+ไก่จิกเด็กตายบนปากโอ่ง
+เด็กๆ ชอบกินไอศกรีมรสช็อกโกแลต ไปๆ มาๆ ฯลฯ
+ปัญญาประดิษฐ์ช่วยแปลภาษาได้รวดเร็วขึ้น
+ฤดูฝนของประเทศไทยเริ่มประมาณเดือนพฤษภาคม
+กรุณากด "ยืนยัน" เพื่อดำเนินการต่อ
+ขอบคุณค่ะ 🙏
+ศูนย์ หนึ่ง สอง สาม ๐๑๒๓๔๕๖๗๘๙
+ราคา ๑๒๕ บาท หรือประมาณ 3.50 ดอลลาร์ (฿125)
+การประชุมจะเริ่มเวลา 09:30 น. วันที่ 25 ธ.ค. 2567
+โทร 02-123-4567 หรืออีเมล info@example.co.th
+ฃ ฅ เป็นพยัญชนะที่เลิกใช้แล้ว
+
+# Thai and English together
+ฉันใช้ Python กับ C เขียนโปรแกรมทุกวัน
+ระบบ OCR อ่านเลข ID card ได้แม่นยำ 99.9%
+query: ร้านอาหารไทย near me
+passage: Pad Thai (ผัดไทย) is a stir-fried rice noodle dish.
+
+# Whitespace
+tab{TAB}separated{TAB}values
+line one{LF}line two{CR}{LF}line three
+multiple{SP}{SP}{SP}{SP}spaces between words
+{SP}{SP}{SP}leading and trailing spaces{SP}{SP}{SP}
+{SP}สวัสดี{SP}{SP}
+non-breaking{U+00A0}space and narrow{U+202F}space and ideographic{U+3000}space
+{EMPTY}
+{SP}
+{TAB}{LF}{SP}{CR}
+
+# Normalization
+naïve café résumé
+decomposed: cafe{U+0301} nai{U+0308}ve
+fullwidth: ＡＢＣ　１２３ ｈｅｌｌｏ
+ligatures: ﬁne ﬂow ﬀ
+symbols: © ® ™ ° ± × ÷ € £ ¥ ½ ① ②
+arrows → ← ↑ ↓ and math ∑ ∫ √ ∞ ≠ ≤
+ellipsis… and dashes – —
+𝔘𝔫𝔦𝔠𝔬𝔡𝔢 𝐛𝐨𝐥𝐝
+zero{U+200B}width, joiner a{U+200D}b, soft{U+00AD}hyphen
+ภาษา{U+200B}ไทย{U+200B}ใช้{U+200B}ตัว{U+200B}แบ่ง{U+200B}คำ
+
+# Grapheme clusters
+Ｈｅｌｌｏ{U+0301}
+Ｅ{U+0301}{U+0301}
+x{U+0E31}y
+e{U+0301}{U+0301}{U+0301}
+{U+00A0}{U+0301}
+…{U+0301}
+
+# Other scripts and symbols
+東京 北京 서울
+Αθήνα Москва مرحبا
+emoji: 👍 🎉 😀 👨‍👩‍👧 🇹🇭
+ꙮ ⸻ ꧁꧂
+
+# Special tokens and word markers
+special tokens: <s> text </s> and <mask> and <pad><unk>
+partial special: <mask <s x</s
+x <mask> y
+word▁with▁metaspace ▁▁start
