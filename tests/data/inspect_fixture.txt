@@ -1,0 +1,60 @@
+file:              cli_fixture.temb
+architecture:      bert
+layers:            2
+hidden size:       8
+attention heads:   2
+intermediate size: 16
+vocabulary size:   16
+max positions:     12 (first position ID 0)
+token types:       2
+layer norm eps:    1e-12
+activation:        gelu
+pooling:           mean
+tokenizer:         sentencepiece unigram, 12 tokens
+special tokens:    bos 0, eos 2, pad 1, unk 3
+normalizer:        add dummy prefix: yes, remove extra whitespaces: yes, escape whitespaces: yes
+tensors:           42 (5.9 KiB)
+
+    #  dtype  shape                    bytes  name
+    0  f32    16 x 8                     512  embeddings.word_embeddings.weight
+    1  f32    12 x 8                     384  embeddings.position_embeddings.weight
+    2  f32    2 x 8                       64  embeddings.token_type_embeddings.weight
+    3  f32    8                           32  embeddings.LayerNorm.weight
+    4  f32    8                           32  embeddings.LayerNorm.bias
+    5  f32    8 x 8                      256  encoder.layer.0.attention.self.query.weight
+    6  f32    8                           32  encoder.layer.0.attention.self.query.bias
+    7  f32    8 x 8                      256  encoder.layer.0.attention.self.key.weight
+    8  f32    8                           32  encoder.layer.0.attention.self.key.bias
+    9  f32    8 x 8                      256  encoder.layer.0.attention.self.value.weight
+   10  f32    8                           32  encoder.layer.0.attention.self.value.bias
+   11  f32    8 x 8                      256  encoder.layer.0.attention.output.dense.weight
+   12  f32    8                           32  encoder.layer.0.attention.output.dense.bias
+   13  f32    8                           32  encoder.layer.0.attention.output.LayerNorm.weight
+   14  f32    8                           32  encoder.layer.0.attention.output.LayerNorm.bias
+   15  f32    16 x 8                     512  encoder.layer.0.intermediate.dense.weight
+   16  f32    16                          64  encoder.layer.0.intermediate.dense.bias
+   17  f32    8 x 16                     512  encoder.layer.0.output.dense.weight
+   18  f32    8                           32  encoder.layer.0.output.dense.bias
+   19  f32    8                           32  encoder.layer.0.output.LayerNorm.weight
+   20  f32    8                           32  encoder.layer.0.output.LayerNorm.bias
+   21  f32    8 x 8                      256  encoder.layer.1.attention.self.query.weight
+   22  f32    8                           32  encoder.layer.1.attention.self.query.bias
+   23  f32    8 x 8                      256  encoder.layer.1.attention.self.key.weight
+   24  f32    8                           32  encoder.layer.1.attention.self.key.bias
+   25  f32    8 x 8                      256  encoder.layer.1.attention.self.value.weight
+   26  f32    8                           32  encoder.layer.1.attention.self.value.bias
+   27  f32    8 x 8                      256  encoder.layer.1.attention.output.dense.weight
+   28  f32    8                           32  encoder.layer.1.attention.output.dense.bias
+   29  f32    8                           32  encoder.layer.1.attention.output.LayerNorm.weight
+   30  f32    8                           32  encoder.layer.1.attention.output.LayerNorm.bias
+   31  f32    16 x 8                     512  encoder.layer.1.intermediate.dense.weight
+   32  f32    16                          64  encoder.layer.1.intermediate.dense.bias
+   33  f32    8 x 16                     512  encoder.layer.1.output.dense.weight
+   34  f32    8                           32  encoder.layer.1.output.dense.bias
+   35  f32    8                           32  encoder.layer.1.output.LayerNorm.weight
+   36  f32    8                           32  encoder.layer.1.output.LayerNorm.bias
+   37  u8     16                          16  tokenizer.charsmap
+   38  u8     46                          46  tokenizer.pieces
+   39  i32    13                          52  tokenizer.piece_offsets
+   40  f32    12                          48  tokenizer.scores
+   41  u8     12                          12  tokenizer.types

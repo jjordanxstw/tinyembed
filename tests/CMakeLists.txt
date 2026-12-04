@@ -32,4 +32,30 @@ if(TARGET tinyembed-cli)
 
     add_test(NAME cli_rejects_unknown_arguments COMMAND tinyembed-cli --not-a-flag)
     set_tests_properties(cli_rejects_unknown_arguments PROPERTIES WILL_FAIL TRUE)
+
+    # Writes the fixture model to a file for the CLI tests.
+    add_executable(make_fixture make_fixture.c)
+    target_link_libraries(make_fixture PRIVATE tinyembed_test_fixture)
+    tinyembed_test_settings(make_fixture)
+    add_test(NAME cli_fixture_model COMMAND make_fixture cli_fixture.temb)
+    set_tests_properties(cli_fixture_model PROPERTIES FIXTURES_SETUP cli_model)
+
+    # Runs tinyembed-cli with the comma-separated `args` and checks its exit code.
+    # Extra arguments are passed to cmake/check_command.cmake.
+    function(tinyembed_add_cli_test name args expect_exit)
+        add_test(NAME ${name}
+            COMMAND ${CMAKE_COMMAND} "-DPROGRAM=$<TARGET_FILE:tinyembed-cli>" "-DARGS=${args}"
+                    "-DEXPECT_EXIT=${expect_exit}" ${ARGN}
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_command.cmake")
+        set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED cli_model)
+    endfunction()
+
+    tinyembed_add_cli_test(cli_inspect "inspect,cli_fixture.temb" 0
+        "-DEXPECT_STDOUT_FILE=${CMAKE_CURRENT_SOURCE_DIR}/data/inspect_fixture.txt")
+    tinyembed_add_cli_test(cli_inspect_missing_file "inspect,does_not_exist.temb" 1
+        "-DEXPECT_STDERR_REGEX=cannot load 'does_not_exist.temb': file could not be opened")
+    tinyembed_add_cli_test(cli_inspect_needs_one_file "inspect" 2
+        "-DEXPECT_STDERR_REGEX=inspect needs exactly one model file")
+    tinyembed_add_cli_test(cli_inspect_rejects_two_files "inspect,a.temb,b.temb" 2
+        "-DEXPECT_STDERR_REGEX=inspect needs exactly one model file")
 endif()
