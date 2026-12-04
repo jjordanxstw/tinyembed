@@ -27,3 +27,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python exporter (`tools/export_model.py`) that downloads a Hugging Face
   BERT model with an XLM-RoBERTa tokenizer, such as multilingual-e5-small, at
   a pinned revision and writes a `.temb` file, with pytest tests.
+- CI job that lints and tests the Python tools, including byte-for-byte
+  comparison of the Python writer with the C test fixture.
