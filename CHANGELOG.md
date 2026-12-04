@@ -49,6 +49,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on Thai and English texts and saves token IDs, a sketch of every layer's
   hidden states and the embeddings to `tests/data/forward_reference.txt`;
   decision record 0007.
+- Forward pass in fp32 (`src/encoder.c`, `src/kernels.c`): embeddings,
+  multi-head self-attention, feed-forward blocks with exact GELU, post-layer
+  norm, mean pooling and L2 normalization. It matches PyTorch on
+  multilingual-e5-small to within 2e-6 on every layer and 2e-7 on the
+  embeddings.
+- `te_context` (`te_context_create`, `te_context_free`,
+  `te_context_max_tokens`): per-thread working memory in one arena, so the
+  forward pass does not allocate.
+- `te_embed` and `te_embed_batch`, which truncate text to the context's limit
+  (512 tokens by default) keeping `</s>`, and pack batches without padding.
+- `te_hidden_states`, which returns the output of every layer for given token
+  IDs.
+- Tests of the kernels, of the forward pass against a double-precision
+  implementation on the fixture model, and of the real model against PyTorch.
+- `docs/forward-pass.md` and decision record 0008.
 
 ### Changed
 

@@ -57,7 +57,8 @@ Checked on `intfloat/multilingual-e5-small` at revision `614241f6`:
    tried first), and a run of unknown characters becomes one `<unk>`.
 5. **Template.** The result is wrapped in `<s> ... </s>`.
 
-Text is not truncated; the forward pass will apply the 512-position limit.
+`te_tokenize` does not truncate; `te_embed` keeps the first 511 IDs and `</s>`
+([forward-pass.md](forward-pass.md)).
 
 ## Differences from other tokenizers
 

@@ -32,9 +32,9 @@ proposed ADRs in [adr/](adr/).
 | Loader | Memory-maps the weight file and validates its header, tensor table, alignment and vocabulary | `src/model.c` |
 | Portability layer | Read-only file mapping over POSIX `mmap` and Win32 `MapViewOfFile`; the only code that calls OS APIs | `src/platform*.c` |
 | Tokenizer | SentencePiece unigram tokenization that matches the Hugging Face tokenizer ([tokenizer.md](tokenizer.md)) | `src/tokenizer.c`, `src/unicode_data.c` |
-| Kernels *(planned)* | Matrix multiply, layer norm, GELU, softmax; scalar first, then SIMD | |
-| Encoder *(planned)* | Embedding lookup, self-attention and feed-forward blocks | |
-| Pooling *(planned)* | Mean pooling over tokens, then L2 normalization | |
+| Kernels | Matrix multiply with transposed weights, layer norm, exact GELU, softmax, L2 normalization; scalar fp32 for now, SIMD in Phase 4 | `src/kernels.c` |
+| Encoder | Contexts and their arena, embedding lookup, self-attention and feed-forward blocks, packed batches ([forward-pass.md](forward-pass.md)) | `src/encoder.c` |
+| Pooling | Mean pooling over each text's tokens, then L2 normalization | `src/encoder.c` |
 | Thread pool *(planned)* | Splits matrix multiplies across cores | |
 | Quantization *(planned)* | int8 weights with per-row scales | |
 
@@ -57,8 +57,9 @@ embedding a model in a program.
 
 ## API design
 
-- **Opaque handles:** `te_model` (immutable weights and vocabulary) and,
-  later, `te_context` (per-thread scratch memory).
+- **Opaque handles:** `te_model` (immutable weights and vocabulary) and
+  `te_context` (per-thread scratch memory for the forward pass,
+  [ADR 0008](adr/0008-contexts-and-packed-batches.md)).
 - **Error codes:** every fallible function returns a `te_status`; outputs go
   through pointer arguments. The codes are specific enough to tell a
   truncated file from a misaligned or overlapping tensor, and
@@ -72,25 +73,27 @@ embedding a model in a program.
 
 - Weights are memory-mapped and never copied.
 - Activations live in one arena per context, sized from the maximum sequence
-  length when the context is created.
-- The forward pass does not allocate.
+  length when the context is created (about 15 KiB per token for
+  multilingual-e5-small).
+- The forward pass does not allocate. Tokenization still does.
 
 ## Verification
 
 Python scripts in `tools/` run the Hugging Face reference on a test corpus
-and save the expected outputs in `tests/data/`. Token IDs are compared today
-(`tools/make_tokenizer_cases.py`); the output of every layer and the final
-embeddings follow in Phase 3 *(planned)*, so a mismatch points straight at
-the layer that is wrong. Tests that need the real model are skipped without
-it and required in CI
+and save the expected outputs in `tests/data/`: token IDs
+(`tools/make_tokenizer_cases.py`), and a sketch of every layer's hidden
+states plus the final embeddings (`tools/make_reference.py`,
+[ADR 0007](adr/0007-reference-outputs-for-the-forward-pass.md)), so a
+mismatch points straight at the layer that is wrong. Tests that need the
+real model are skipped without it and required in CI
 ([ADR 0006](adr/0006-tests-that-need-the-real-model.md)).
 
 | Check | Tolerance |
 |---|---|
 | Token IDs | Exact match |
-| Per-layer activations (fp32) | Maximum absolute difference below 1e-4 |
-| Final embeddings (fp32) | Cosine similarity above 0.999 |
-| Final embeddings (int8) | Cosine similarity above 0.99 |
+| Per-layer hidden states (fp32) | Absolute difference below 5e-5 (measured: 1.6e-6) |
+| Final embeddings (fp32) | Cosine similarity above 0.999999, values within 5e-6 |
+| Final embeddings (int8) *(planned)* | Cosine similarity above 0.99 |
 
 ## Benchmarks *(planned)*
 
