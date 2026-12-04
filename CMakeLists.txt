@@ -1,0 +1,83 @@
+cmake_minimum_required(VERSION 3.21)
+
+project(tinyembed
+    VERSION 0.1.0
+    DESCRIPTION "Dependency-free text embedding inference in C"
+    HOMEPAGE_URL "https://github.com/jjordanxstw/tinyembed"
+    LANGUAGES C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(PROJECT_IS_TOP_LEVEL)
+    # Keep executables and shared libraries side by side so tests find DLLs on Windows.
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
+    set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/lib")
+    set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/lib")
+endif()
+
+option(TINYEMBED_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+option(TINYEMBED_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+
+include(GNUInstallDirs)
+include(GenerateExportHeader)
+
+# Applies the project's warning flags to a target.
+function(tinyembed_set_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4)
+        if(TINYEMBED_WARNINGS_AS_ERRORS)
+            target_compile_options(${target} PRIVATE /WX)
+        endif()
+    else()
+        target_compile_options(${target} PRIVATE
+            -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion
+            -Wstrict-prototypes -Wmissing-prototypes)
+        if(TINYEMBED_WARNINGS_AS_ERRORS)
+            target_compile_options(${target} PRIVATE -Werror)
+        endif()
+    endif()
+endfunction()
+
+if(TINYEMBED_SANITIZE)
+    if(MSVC)
+        message(FATAL_ERROR "TINYEMBED_SANITIZE is only supported with GCC and Clang")
+    endif()
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+configure_file(cmake/version.h.in "${PROJECT_BINARY_DIR}/include/tinyembed/version.h" @ONLY)
+
+add_library(tinyembed src/tinyembed.c)
+add_library(tinyembed::tinyembed ALIAS tinyembed)
+
+generate_export_header(tinyembed
+    EXPORT_FILE_NAME "${PROJECT_BINARY_DIR}/include/tinyembed/export.h")
+
+target_include_directories(tinyembed
+    PUBLIC
+        "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
+        "$<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/include>"
+        "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+
+set_target_properties(tinyembed PROPERTIES
+    C_VISIBILITY_PRESET hidden
+    VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR})
+
+if(NOT BUILD_SHARED_LIBS)
+    target_compile_definitions(tinyembed PUBLIC TINYEMBED_STATIC_DEFINE)
+endif()
+
+tinyembed_set_warnings(tinyembed)
+
+install(TARGETS tinyembed
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY include/ "${PROJECT_BINARY_DIR}/include/"
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    FILES_MATCHING PATTERN "*.h")
