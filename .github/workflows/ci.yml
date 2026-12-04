@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install clang-format
+        run: pipx install clang-format==23.1.5
+      - name: Check formatting
+        run: git ls-files '*.c' '*.h' | xargs clang-format --dry-run --Werror
+
+  build:
+    name: Build and test (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux GCC
+            os: ubuntu-latest
+            cmake-args: -DCMAKE_C_COMPILER=gcc
+          - name: Linux Clang
+            os: ubuntu-latest
+            cmake-args: -DCMAKE_C_COMPILER=clang
+          - name: macOS Clang
+            os: macos-latest
+            cmake-args: ""
+          - name: Windows MSVC
+            os: windows-latest
+            cmake-args: ""
+          - name: Windows MSVC shared
+            os: windows-latest
+            cmake-args: -DBUILD_SHARED_LIBS=ON
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DTINYEMBED_WARNINGS_AS_ERRORS=ON ${{ matrix.cmake-args }}
+      - name: Build
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build --build-config Release --output-on-failure
+
+  sanitizers:
+    name: Sanitizers (ASan and UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configure
+        run: cmake --preset asan -DCMAKE_C_COMPILER=clang
+      - name: Build
+        run: cmake --build --preset asan
+      - name: Test
+        run: ctest --preset asan
