@@ -29,6 +29,7 @@ tinyembed_add_test(loader)
 tinyembed_add_test(corrupt)
 tinyembed_add_test(model_file)
 tinyembed_add_test(tokenizer)
+tinyembed_add_test(forward)
 
 # The kernels are internal and a shared library does not export them, so this test compiles them.
 add_executable(test_kernels test_kernels.c "${PROJECT_SOURCE_DIR}/src/kernels.c")
@@ -37,13 +38,20 @@ target_link_libraries(test_kernels PRIVATE tinyembed_test_support)
 tinyembed_test_settings(test_kernels)
 add_test(NAME kernels COMMAND test_kernels)
 
-# Compares token IDs on the real model with the Hugging Face tokenizer (skipped without the model).
+# Tests that need the exported model are skipped without it, unless it is required.
 if(TINYEMBED_REQUIRE_TEST_MODEL)
     set(require_model --require)
 endif()
+
+# Compares token IDs on the real model with the Hugging Face tokenizer.
 tinyembed_add_test(tokenizer_model "${CMAKE_CURRENT_SOURCE_DIR}/data/tokenizer_cases.tsv"
     "${TINYEMBED_TEST_MODEL}" ${require_model})
 set_tests_properties(tokenizer_model PROPERTIES SKIP_RETURN_CODE 77)
+
+# Compares the forward pass on the real model with PyTorch.
+tinyembed_add_test(forward_model "${CMAKE_CURRENT_SOURCE_DIR}/data/forward_reference.txt"
+    "${TINYEMBED_TEST_MODEL}" ${require_model})
+set_tests_properties(forward_model PROPERTIES SKIP_RETURN_CODE 77)
 
 if(TARGET tinyembed-cli)
     add_test(NAME cli_version COMMAND tinyembed-cli --version)

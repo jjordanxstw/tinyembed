@@ -21,37 +21,6 @@
 #define MAX_IDS 1024
 #define MAX_REPORTED 10
 
-/* Reads a whole file into a NUL-terminated buffer. Returns NULL on failure. */
-static char *read_file(const char *path) {
-    FILE *file = fopen(path, "rb");
-    if (file == NULL) {
-        return NULL;
-    }
-    char *data = NULL;
-    size_t size = 0;
-    char chunk[4096];
-    size_t n;
-    while ((n = fread(chunk, 1, sizeof chunk, file)) > 0) {
-        char *grown = realloc(data, size + n + 1);
-        if (grown == NULL) {
-            free(data);
-            fclose(file);
-            return NULL;
-        }
-        data = grown;
-        memcpy(data + size, chunk, n);
-        size += n;
-    }
-    int failed = ferror(file);
-    fclose(file);
-    if (failed || data == NULL) {
-        free(data);
-        return NULL;
-    }
-    data[size] = '\0';
-    return data;
-}
-
 static int hex_value(char c) {
     if (c >= '0' && c <= '9') {
         return c - '0';
@@ -127,7 +96,7 @@ int main(int argc, char **argv) {
 
     te_model *model = NULL;
     CHECK_EQ_INT(te_model_load(model_path, &model), TE_OK);
-    char *cases = read_file(cases_path);
+    char *cases = te_read_file(cases_path);
     CHECK(cases != NULL);
     if (model == NULL || cases == NULL) {
         te_model_free(model);

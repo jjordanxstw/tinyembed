@@ -61,7 +61,8 @@ set(TINYEMBED_SOURCES
     src/model.c
     src/tokenizer.c
     src/unicode_data.c
-    src/kernels.c)
+    src/kernels.c
+    src/encoder.c)
 if(WIN32)
     list(APPEND TINYEMBED_SOURCES src/platform_win32.c)
 else()

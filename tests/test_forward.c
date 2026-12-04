@@ -1,0 +1,437 @@
+/*
+ * Runs the forward pass on the fixture model, with its weights replaced by
+ * small pseudo-random values, and compares it with a plain double-precision
+ * implementation of the same equations (docs/forward-pass.md) written here
+ * independently: full attention matrices, no packing, no kernels. Also checks
+ * batching, truncation, the position offset and argument errors.
+ *
+ * The fixture vocabulary is
+ *   0 <s>  1 <pad>  2 </s>  3 <unk>  4 _hello  5 _world  6 _  7 h  8 e  9 l  10 o  11 <mask>
+ * and its embedding matrix has FX_VOCAB_SIZE (16) rows.
+ */
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "fixture.h"
+#include "test_util.h"
+#include "tinyembed/tinyembed.h"
+
+#define H FX_HIDDEN_SIZE
+#define INTER FX_INTERMEDIATE_SIZE
+#define HEAD_SIZE (FX_HIDDEN_SIZE / FX_N_HEADS)
+#define MAX_TOKENS FX_MAX_POSITIONS
+#define N_HIDDEN_STATES (FX_N_LAYERS + 1)
+
+/* Single precision against double precision, on values of order 1. */
+#define TOL 1e-5
+
+#define COUNT(array) (sizeof(array) / sizeof((array)[0]))
+
+/* ---- Pseudo-random weights ------------------------------------------------------ */
+
+static uint32_t rng_state = 2463534242u;
+
+/* xorshift32, scaled to [-1, 1). */
+static float uniform(void) {
+    rng_state ^= rng_state << 13;
+    rng_state ^= rng_state >> 17;
+    rng_state ^= rng_state << 5;
+    return (float)((double)rng_state / 2147483648.0 - 1.0);
+}
+
+/*
+ * Replaces the fixture's encoder weights: layer norm weights become 1 +- 0.25,
+ * everything else +- 0.5, so that attention and GELU work in their curved
+ * range instead of saturating.
+ */
+static void randomize_weights(fixture *f) {
+    uint32_t count = fx_get_u32(f->data + FX_HDR_TENSOR_COUNT);
+    for (uint32_t i = 0; i < count; i++) {
+        const unsigned char *entry = f->data + fixture_entry_offset(f, i);
+        const char *name = (const char *)entry + FX_ENT_NAME;
+        if (fx_get_u32(entry + FX_ENT_DTYPE) != TE_DTYPE_F32 ||
+            strncmp(name, "tokenizer.", 10) == 0) {
+            continue;
+        }
+        size_t n = (size_t)fx_get_u64(entry + FX_ENT_SIZE) / 4;
+        unsigned char *data = f->data + (size_t)fx_get_u64(entry + FX_ENT_OFFSET);
+        int is_norm_weight = strstr(name, "LayerNorm.weight") != NULL;
+        for (size_t k = 0; k < n; k++) {
+            float u = uniform();
+            fx_put_f32(data + 4 * k, is_norm_weight ? 1.0f + 0.25f * u : 0.5f * u);
+        }
+    }
+}
+
+/* ---- Reference implementation ------------------------------------------------ */
+
+static const float *tensor(const te_model *model, const char *name) {
+    const te_tensor *t = NULL;
+    if (te_model_find_tensor(model, name, &t) != TE_OK) {
+        FAIL(name);
+        return NULL;
+    }
+    return t->data;
+}
+
+static const float *layer_tensor(const te_model *model, unsigned layer, const char *suffix) {
+    char name[96];
+    snprintf(name, sizeof name, "encoder.layer.%u.%s", layer, suffix);
+    return tensor(model, name);
+}
+
+static void ref_layer_norm(double *x, size_t n, const float *gamma, const float *beta, double eps) {
+    for (size_t t = 0; t < n; t++) {
+        double *row = x + t * H;
+        double mean = 0.0;
+        for (size_t d = 0; d < H; d++) {
+            mean += row[d] / H;
+        }
+        double variance = 0.0;
+        for (size_t d = 0; d < H; d++) {
+            variance += (row[d] - mean) * (row[d] - mean) / H;
+        }
+        for (size_t d = 0; d < H; d++) {
+            row[d] = (row[d] - mean) / sqrt(variance + eps) * gamma[d] + beta[d];
+        }
+    }
+}
+
+/* y = x W^T + b, where W is out x in. */
+static void ref_linear(double *y, const double *x, const float *w, const float *b, size_t n,
+                       size_t in, size_t out) {
+    for (size_t t = 0; t < n; t++) {
+        for (size_t o = 0; o < out; o++) {
+            double sum = b[o];
+            for (size_t i = 0; i < in; i++) {
+                sum += x[t * in + i] * w[o * in + i];
+            }
+            y[t * out + o] = sum;
+        }
+    }
+}
+
+/*
+ * The encoder on one sequence, in double precision. Writes the hidden state
+ * after the embeddings and after each block to `states` (N_HIDDEN_STATES x n x H).
+ */
+static void ref_forward(const te_model *model, const int32_t *ids, size_t n, double *states) {
+    const te_model_config *c = te_model_get_config(model);
+    const double eps = c->layer_norm_eps;
+    static double x[MAX_TOKENS * H], q[MAX_TOKENS * H], k[MAX_TOKENS * H], v[MAX_TOKENS * H];
+    static double att[MAX_TOKENS * H], res[MAX_TOKENS * H], mid[MAX_TOKENS * INTER];
+    static double p[MAX_TOKENS][MAX_TOKENS];
+
+    const float *word = tensor(model, "embeddings.word_embeddings.weight");
+    const float *position = tensor(model, "embeddings.position_embeddings.weight");
+    const float *type = tensor(model, "embeddings.token_type_embeddings.weight");
+    for (size_t t = 0; t < n; t++) {
+        for (size_t d = 0; d < H; d++) {
+            x[t * H + d] = (double)word[(size_t)ids[t] * H + d] + type[d] +
+                           position[(c->position_offset + t) * H + d];
+        }
+    }
+    ref_layer_norm(x, n, tensor(model, "embeddings.LayerNorm.weight"),
+                   tensor(model, "embeddings.LayerNorm.bias"), eps);
+    memcpy(states, x, n * H * sizeof *x);
+
+    for (unsigned l = 0; l < FX_N_LAYERS; l++) {
+        ref_linear(q, x, layer_tensor(model, l, "attention.self.query.weight"),
+                   layer_tensor(model, l, "attention.self.query.bias"), n, H, H);
+        ref_linear(k, x, layer_tensor(model, l, "attention.self.key.weight"),
+                   layer_tensor(model, l, "attention.self.key.bias"), n, H, H);
+        ref_linear(v, x, layer_tensor(model, l, "attention.self.value.weight"),
+                   layer_tensor(model, l, "attention.self.value.bias"), n, H, H);
+        for (size_t head = 0; head < FX_N_HEADS; head++) {
+            const size_t col = head * HEAD_SIZE;
+            for (size_t i = 0; i < n; i++) {
+                double max = -INFINITY;
+                for (size_t j = 0; j < n; j++) {
+                    double s = 0.0;
+                    for (size_t d = 0; d < HEAD_SIZE; d++) {
+                        s += q[i * H + col + d] * k[j * H + col + d];
+                    }
+                    p[i][j] = s / sqrt((double)HEAD_SIZE);
+                    max = fmax(max, p[i][j]);
+                }
+                double sum = 0.0;
+                for (size_t j = 0; j < n; j++) {
+                    p[i][j] = exp(p[i][j] - max);
+                    sum += p[i][j];
+                }
+                for (size_t d = 0; d < HEAD_SIZE; d++) {
+                    double out = 0.0;
+                    for (size_t j = 0; j < n; j++) {
+                        out += p[i][j] / sum * v[j * H + col + d];
+                    }
+                    att[i * H + col + d] = out;
+                }
+            }
+        }
+        ref_linear(res, att, layer_tensor(model, l, "attention.output.dense.weight"),
+                   layer_tensor(model, l, "attention.output.dense.bias"), n, H, H);
+        for (size_t i = 0; i < n * H; i++) {
+            res[i] += x[i];
+        }
+        ref_layer_norm(res, n, layer_tensor(model, l, "attention.output.LayerNorm.weight"),
+                       layer_tensor(model, l, "attention.output.LayerNorm.bias"), eps);
+
+        ref_linear(mid, res, layer_tensor(model, l, "intermediate.dense.weight"),
+                   layer_tensor(model, l, "intermediate.dense.bias"), n, H, INTER);
+        for (size_t i = 0; i < n * INTER; i++) {
+            mid[i] = mid[i] * 0.5 * (1.0 + erf(mid[i] / sqrt(2.0)));
+        }
+        ref_linear(x, mid, layer_tensor(model, l, "output.dense.weight"),
+                   layer_tensor(model, l, "output.dense.bias"), n, INTER, H);
+        for (size_t i = 0; i < n * H; i++) {
+            x[i] += res[i];
+        }
+        ref_layer_norm(x, n, layer_tensor(model, l, "output.LayerNorm.weight"),
+                       layer_tensor(model, l, "output.LayerNorm.bias"), eps);
+        memcpy(states + (l + 1) * n * H, x, n * H * sizeof *x);
+    }
+}
+
+/* Mean of the final token vectors, divided by its L2 norm. */
+static void ref_embedding(const te_model *model, const int32_t *ids, size_t n, double *out) {
+    static double states[N_HIDDEN_STATES * MAX_TOKENS * H];
+    ref_forward(model, ids, n, states);
+    const double *last = states + FX_N_LAYERS * n * H;
+    double norm = 0.0;
+    for (size_t d = 0; d < H; d++) {
+        out[d] = 0.0;
+        for (size_t t = 0; t < n; t++) {
+            out[d] += last[t * H + d] / (double)n;
+        }
+        norm += out[d] * out[d];
+    }
+    for (size_t d = 0; d < H; d++) {
+        out[d] /= sqrt(norm);
+    }
+}
+
+/* ---- Tests ------------------------------------------------------------------- */
+
+static fixture image;
+static te_model *model;
+static te_context *ctx;
+
+static void check_hidden_states(te_context *c, const te_model *m, const int32_t *ids, size_t n) {
+    static float got[N_HIDDEN_STATES * MAX_TOKENS * H];
+    static double want[N_HIDDEN_STATES * MAX_TOKENS * H];
+    CHECK_EQ_INT(te_hidden_states(c, ids, n, got, N_HIDDEN_STATES * n * H), TE_OK);
+    ref_forward(m, ids, n, want);
+    for (size_t i = 0; i < N_HIDDEN_STATES * n * H; i++) {
+        CHECK_NEAR(got[i], want[i], TOL);
+    }
+}
+
+static void check_embedding(const float *got, const int32_t *ids, size_t n) {
+    double want[H];
+    ref_embedding(model, ids, n, want);
+    for (size_t d = 0; d < H; d++) {
+        CHECK_NEAR(got[d], want[d], TOL);
+    }
+}
+
+static void test_hidden_states(void) {
+    const int32_t hello_world[] = {0, 4, 5, 2};
+    check_hidden_states(ctx, model, hello_world, COUNT(hello_world));
+    /* Any row of the embedding matrix can be used, even past the tokenizer's vocabulary. */
+    const int32_t letters[] = {0, 7, 8, 9, 9, 10, 15, 3, 1, 11, 6, 2};
+    check_hidden_states(ctx, model, letters, COUNT(letters));
+    const int32_t one[] = {5};
+    check_hidden_states(ctx, model, one, 1);
+}
+
+static void test_embed(void) {
+    float got[H];
+    CHECK_EQ_INT(te_embed(ctx, "hello world", 11, got, H), TE_OK);
+    const int32_t hello_world[] = {0, 4, 5, 2};
+    check_embedding(got, hello_world, COUNT(hello_world));
+    double norm = 0.0;
+    for (size_t d = 0; d < H; d++) {
+        norm += (double)got[d] * got[d];
+    }
+    CHECK_NEAR(norm, 1.0, 1e-6);
+
+    CHECK_EQ_INT(te_embed(ctx, NULL, 0, got, H), TE_OK);
+    const int32_t empty[] = {0, 2};
+    check_embedding(got, empty, COUNT(empty));
+
+    /* A larger buffer is fine; only hidden_size values are written. */
+    float wide[H + 1];
+    wide[H] = 42.0f;
+    CHECK_EQ_INT(te_embed(ctx, "hello", 5, wide, H + 1), TE_OK);
+    CHECK(wide[H] == 42.0f);
+}
+
+/* Batches give exactly what te_embed gives, however the texts are packed into passes. */
+static void check_batch_equals_single(te_context *c) {
+    static const char *const texts[] = {
+        "hello world", "", "hole", "hello hello hello hello hello", "world", "hello"};
+    size_t sizes[COUNT(texts)];
+    for (size_t i = 0; i < COUNT(texts); i++) {
+        sizes[i] = strlen(texts[i]);
+    }
+    float batch[COUNT(texts) * H];
+    CHECK_EQ_INT(te_embed_batch(c, texts, sizes, COUNT(texts), batch, COUNT(batch)), TE_OK);
+    for (size_t i = 0; i < COUNT(texts); i++) {
+        float single[H];
+        CHECK_EQ_INT(te_embed(c, texts[i], sizes[i], single, H), TE_OK);
+        CHECK(memcmp(single, batch + i * H, sizeof single) == 0);
+    }
+}
+
+static void test_batch(void) {
+    /* All texts fit in one pass of 12 tokens... */
+    check_batch_equals_single(ctx);
+    /* ...or need several passes of at most 6. */
+    te_context *small = NULL;
+    CHECK_EQ_INT(te_context_create(model, 6, &small), TE_OK);
+    if (small != NULL) {
+        check_batch_equals_single(small);
+    }
+    te_context_free(small);
+
+    float unused = 0.0f;
+    CHECK_EQ_INT(te_embed_batch(ctx, NULL, NULL, 0, NULL, 0), TE_OK);
+    CHECK_EQ_INT(te_embed_batch(ctx, NULL, NULL, 0, &unused, 1), TE_OK);
+}
+
+static void test_truncation(void) {
+    /* 15 words give 17 tokens; the context keeps 11 and then </s>. */
+    const char *text = "hello hello hello hello hello hello hello hello hello hello hello hello "
+                       "hello hello hello";
+    float got[H];
+    CHECK_EQ_INT(te_embed(ctx, text, strlen(text), got, H), TE_OK);
+    const int32_t truncated[] = {0, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 2};
+    check_embedding(got, truncated, COUNT(truncated));
+
+    /* A context of 4 tokens turns "hello world hello" into <s> hello world </s>. */
+    te_context *small = NULL;
+    CHECK_EQ_INT(te_context_create(model, 4, &small), TE_OK);
+    CHECK_EQ_INT(te_context_max_tokens(small), 4);
+    float short_got[H];
+    float full[H];
+    CHECK_EQ_INT(te_embed(small, "hello world hello", 17, short_got, H), TE_OK);
+    CHECK_EQ_INT(te_embed(ctx, "hello world", 11, full, H), TE_OK);
+    CHECK(memcmp(short_got, full, sizeof full) == 0);
+    te_context_free(small);
+}
+
+/* Positions start at position_offset (2 for RoBERTa-style models), which also lowers the limit. */
+static void test_position_offset(void) {
+    fixture shifted;
+    if (fixture_copy(&shifted, &image, image.size) != 0) {
+        FAIL("out of memory");
+        return;
+    }
+    fx_put_u32(shifted.data + FX_HDR_POSITION_OFFSET, 2);
+    te_model *m = NULL;
+    te_context *c = NULL;
+    CHECK_EQ_INT(te_model_load_from_memory(shifted.data, shifted.size, &m), TE_OK);
+    CHECK_EQ_INT(te_context_create(m, MAX_TOKENS - 1, &c), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_context_create(m, 0, &c), TE_OK);
+    CHECK_EQ_INT(te_context_max_tokens(c), MAX_TOKENS - 2);
+    if (c != NULL) {
+        const int32_t ids[] = {0, 4, 5, 2};
+        check_hidden_states(c, m, ids, COUNT(ids));
+
+        float shifted_embedding[H];
+        float plain_embedding[H];
+        CHECK_EQ_INT(te_embed(c, "hello world", 11, shifted_embedding, H), TE_OK);
+        CHECK_EQ_INT(te_embed(ctx, "hello world", 11, plain_embedding, H), TE_OK);
+        CHECK(memcmp(shifted_embedding, plain_embedding, sizeof plain_embedding) != 0);
+    }
+    te_context_free(c);
+    te_model_free(m);
+    fixture_free(&shifted);
+}
+
+static void test_context_arguments(void) {
+    te_context *c = (te_context *)&image; /* a sentinel that must be overwritten */
+    CHECK_EQ_INT(te_context_create(NULL, 0, &c), TE_ERR_INVALID_ARGUMENT);
+    CHECK(c == NULL);
+    CHECK_EQ_INT(te_context_create(model, 0, NULL), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_context_create(model, 1, &c), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_context_create(model, MAX_TOKENS + 1, &c), TE_ERR_INVALID_ARGUMENT);
+    CHECK(c == NULL);
+    CHECK_EQ_INT(te_context_create(model, 2, &c), TE_OK);
+    CHECK_EQ_INT(te_context_max_tokens(c), 2);
+    te_context_free(c);
+
+    CHECK_EQ_INT(te_context_max_tokens(ctx), MAX_TOKENS);
+    CHECK_EQ_INT(te_context_max_tokens(NULL), 0);
+    te_context_free(NULL);
+}
+
+static void test_embed_arguments(void) {
+    float out[2 * H];
+    const char *texts[] = {"hello", NULL};
+    size_t sizes[] = {5, 0};
+
+    CHECK_EQ_INT(te_embed(NULL, "hello", 5, out, H), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_embed(ctx, "hello", 5, NULL, H), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_embed(ctx, "hello", 5, out, H - 1), TE_ERR_BUFFER_TOO_SMALL);
+    CHECK_EQ_INT(te_embed(ctx, NULL, 1, out, H), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_embed(ctx, "\xff", 1, out, H), TE_ERR_INVALID_ARGUMENT);
+
+    CHECK_EQ_INT(te_embed_batch(ctx, texts, sizes, 2, out, 2 * H), TE_OK);
+    CHECK_EQ_INT(te_embed_batch(ctx, texts, sizes, 2, out, 2 * H - 1), TE_ERR_BUFFER_TOO_SMALL);
+    CHECK_EQ_INT(te_embed_batch(ctx, NULL, sizes, 2, out, 2 * H), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_embed_batch(ctx, texts, NULL, 2, out, 2 * H), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_embed_batch(NULL, texts, sizes, 2, out, 2 * H), TE_ERR_INVALID_ARGUMENT);
+    sizes[1] = 3; /* NULL text with a size */
+    CHECK_EQ_INT(te_embed_batch(ctx, texts, sizes, 2, out, 2 * H), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_embed_batch(ctx, texts, sizes, (size_t)-1 / 4, out, 2 * H),
+                 TE_ERR_INVALID_ARGUMENT);
+}
+
+static void test_hidden_states_arguments(void) {
+    static float out[N_HIDDEN_STATES * MAX_TOKENS * H];
+    const size_t size = COUNT(out);
+    const int32_t ids[] = {0, 4, 2};
+    const int32_t too_big[] = {0, FX_VOCAB_SIZE, 2};
+    const int32_t negative[] = {0, -1, 2};
+    int32_t too_many[MAX_TOKENS + 1] = {0};
+
+    CHECK_EQ_INT(te_hidden_states(NULL, ids, 3, out, size), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_hidden_states(ctx, NULL, 3, out, size), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_hidden_states(ctx, ids, 3, NULL, size), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_hidden_states(ctx, ids, 0, out, size), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_hidden_states(ctx, too_big, 3, out, size), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_hidden_states(ctx, negative, 3, out, size), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_hidden_states(ctx, too_many, MAX_TOKENS + 1, out, size),
+                 TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_hidden_states(ctx, too_many, MAX_TOKENS, out, size), TE_OK);
+    CHECK_EQ_INT(te_hidden_states(ctx, ids, 3, out, N_HIDDEN_STATES * 3 * H - 1),
+                 TE_ERR_BUFFER_TOO_SMALL);
+    CHECK_EQ_INT(te_hidden_states(ctx, ids, 3, out, N_HIDDEN_STATES * 3 * H), TE_OK);
+}
+
+int main(void) {
+    if (fixture_build(&image) != 0) {
+        FAIL("out of memory");
+        return TEST_EXIT_CODE();
+    }
+    randomize_weights(&image);
+    CHECK_EQ_INT(te_model_load_from_memory(image.data, image.size, &model), TE_OK);
+    CHECK_EQ_INT(te_context_create(model, 0, &ctx), TE_OK);
+    if (model != NULL && ctx != NULL) {
+        test_hidden_states();
+        test_embed();
+        test_batch();
+        test_truncation();
+        test_position_offset();
+        test_context_arguments();
+        test_embed_arguments();
+        test_hidden_states_arguments();
+    }
+    te_context_free(ctx);
+    te_model_free(model);
+    fixture_free(&image);
+    return TEST_EXIT_CODE();
+}
