@@ -354,14 +354,8 @@ static void test_tokenizer_data(void) {
     CHECK_EQ_INT(with_f32(scores + 4 * 4, -1e30f), TE_OK);
 
     /* The optional normalization map must still be a byte vector if present. */
-    fixture f;
-    if (copy_valid(&f) == 0) {
-        size_t e = entry("tokenizer.charsmap", 0);
-        fx_put_u32(f.data + e + FX_ENT_DTYPE, TE_DTYPE_I32);
-        fx_put_u32(f.data + e + FX_ENT_SHAPE, FX_CHARSMAP_SIZE / 4);
-        CHECK_EQ_INT(load_prefix(&f, f.size), TE_ERR_BAD_MODEL);
-        fixture_free(&f);
-    }
+    CHECK_EQ_INT(with_u32(entry("tokenizer.charsmap", FX_ENT_DTYPE), TE_DTYPE_I8),
+                 TE_ERR_BAD_MODEL);
 }
 
 /* Any single corrupted byte must give a clean result: no crash and no overread. */
