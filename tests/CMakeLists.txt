@@ -48,6 +48,11 @@ tinyembed_add_test(tokenizer_model "${CMAKE_CURRENT_SOURCE_DIR}/data/tokenizer_c
     "${TINYEMBED_TEST_MODEL}" ${require_model})
 set_tests_properties(tokenizer_model PROPERTIES SKIP_RETURN_CODE 77)
 
+# Compares the forward pass on the real model with PyTorch.
+tinyembed_add_test(forward_model "${CMAKE_CURRENT_SOURCE_DIR}/data/forward_reference.txt"
+    "${TINYEMBED_TEST_MODEL}" ${require_model})
+set_tests_properties(forward_model PROPERTIES SKIP_RETURN_CODE 77)
+
 if(TARGET tinyembed-cli)
     add_test(NAME cli_version COMMAND tinyembed-cli --version)
     set_tests_properties(cli_version PROPERTIES

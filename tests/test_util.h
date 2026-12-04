@@ -17,6 +17,12 @@ void te_check_int(long got, long want, const char *expr, const char *file, int l
 void te_check_near(double got, double want, double tol, const char *expr, const char *file,
                    int line);
 
+/*
+ * Reads a whole file into a new NUL-terminated buffer, to release with free.
+ * Returns NULL if the file cannot be read or is empty.
+ */
+char *te_read_file(const char *path);
+
 /* Records a failure, with file and line, when `cond` is false. */
 #define CHECK(cond) te_check((cond) ? 1 : 0, #cond, __FILE__, __LINE__)
 
