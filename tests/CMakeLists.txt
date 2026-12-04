@@ -92,4 +92,21 @@ if(TARGET tinyembed-cli)
         "-DEXPECT_STDERR_REGEX=tokenize needs a model file and a text")
     tinyembed_add_cli_test(cli_tokenize_missing_file "tokenize,does_not_exist.temb,hello" 1
         "-DEXPECT_STDERR_REGEX=cannot load 'does_not_exist.temb'")
+
+    # The fixture model's embeddings have 8 values. Their exact digits depend on the C
+    # library's erf and exp, so only the format is checked; test_forward checks the values.
+    set(number "-?[0-9][-+.e0-9]*")
+    string(REPEAT " ${number}" 7 more_numbers)
+    string(REPEAT ",${number}" 7 more_json_numbers)
+    set(json_array "[[]${number}${more_json_numbers}[]]")
+    tinyembed_add_cli_test(cli_embed "embed,cli_fixture.temb,hello world,hello" 0
+        -DEXPECT_STDOUT_LINES=2 "-DEXPECT_STDOUT_LINE_REGEX=^${number}${more_numbers}$")
+    tinyembed_add_cli_test(cli_embed_json "embed,--json,cli_fixture.temb,hello world,hello" 0
+        -DEXPECT_STDOUT_LINES=1 "-DEXPECT_STDOUT_LINE_REGEX=^[[]${json_array},${json_array}[]]$")
+    tinyembed_add_cli_test(cli_embed_needs_text "embed,cli_fixture.temb" 2
+        "-DEXPECT_STDERR_REGEX=embed needs a model file and at least one text")
+    tinyembed_add_cli_test(cli_embed_rejects_unknown_option "embed,--xml,cli_fixture.temb,hello" 2
+        "-DEXPECT_STDERR_REGEX=unknown option '--xml' for embed")
+    tinyembed_add_cli_test(cli_embed_missing_file "embed,does_not_exist.temb,hello" 1
+        "-DEXPECT_STDERR_REGEX=cannot load 'does_not_exist.temb'")
 endif()
