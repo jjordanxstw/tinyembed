@@ -10,16 +10,21 @@
 enum { EXIT_OK = 0, EXIT_FAILED = 1, EXIT_USAGE = 2 };
 
 static void print_usage(FILE *out) {
-    fprintf(out, "usage: " PROGRAM " [--help] [--version]\n"
-                 "       " PROGRAM " inspect MODEL\n"
-                 "       " PROGRAM " tokenize MODEL TEXT\n"
-                 "\n"
-                 "Text embedding inference with tinyembed.\n"
-                 "\n"
-                 "commands:\n"
-                 "  inspect MODEL        print the settings and tensor table of a .temb model "
-                 "file\n"
-                 "  tokenize MODEL TEXT  print the token IDs and pieces of TEXT (UTF-8)\n");
+    fprintf(out,
+            "usage: " PROGRAM " [--help] [--version]\n"
+            "       " PROGRAM " inspect MODEL\n"
+            "       " PROGRAM " tokenize MODEL TEXT\n"
+            "       " PROGRAM " embed [--json] MODEL TEXT...\n"
+            "\n"
+            "Text embedding inference with tinyembed.\n"
+            "\n"
+            "commands:\n"
+            "  inspect MODEL        print the settings and tensor table of a .temb model "
+            "file\n"
+            "  tokenize MODEL TEXT  print the token IDs and pieces of TEXT (UTF-8)\n"
+            "  embed MODEL TEXT...  print the embedding of each TEXT (UTF-8) on its own line,\n"
+            "                       as space-separated numbers; with --json, as one JSON\n"
+            "                       array that holds an array of numbers per TEXT\n");
 }
 
 /* Formats a byte count with a binary unit, such as "1.5 MiB". */
@@ -163,7 +168,85 @@ static int cmd_tokenize(int argc, char **argv) {
     return EXIT_OK;
 }
 
+/*
+ * Prints n_texts embeddings of `size` values. Nine significant digits are
+ * enough to read every float back exactly.
+ */
+static void print_embeddings(const float *embeddings, size_t n_texts, size_t size, int json) {
+    const char *separator = json ? "," : " ";
+    if (json) {
+        fputs("[", stdout);
+    }
+    for (size_t i = 0; i < n_texts; i++) {
+        const float *e = embeddings + i * size;
+        if (json) {
+            fputs(i == 0 ? "[" : ",[", stdout);
+        }
+        for (size_t d = 0; d < size; d++) {
+            if (d > 0) {
+                fputs(separator, stdout);
+            }
+            printf("%.9g", (double)e[d]);
+        }
+        fputs(json ? "]" : "\n", stdout);
+    }
+    if (json) {
+        fputs("]\n", stdout);
+    }
+}
+
+static int cmd_embed(int argc, char **argv) {
+    int json = 0;
+    for (; argc > 0 && strncmp(argv[0], "--", 2) == 0; argc--, argv++) {
+        if (strcmp(argv[0], "--json") != 0) {
+            fprintf(stderr, PROGRAM ": unknown option '%s' for embed\n\n", argv[0]);
+            print_usage(stderr);
+            return EXIT_USAGE;
+        }
+        json = 1;
+    }
+    if (argc < 2) {
+        fprintf(stderr, PROGRAM ": embed needs a model file and at least one text\n\n");
+        print_usage(stderr);
+        return EXIT_USAGE;
+    }
+    te_model *model = NULL;
+    te_status status = te_model_load(argv[0], &model);
+    if (status != TE_OK) {
+        fprintf(stderr, PROGRAM ": cannot load '%s': %s\n", argv[0], te_status_string(status));
+        return EXIT_FAILED;
+    }
+
+    const char *const *texts = (const char *const *)(argv + 1);
+    const size_t n_texts = (size_t)argc - 1;
+    const size_t size = te_model_get_config(model)->hidden_size;
+    te_context *ctx = NULL;
+    size_t *sizes = malloc(n_texts * sizeof *sizes);
+    float *embeddings = malloc(n_texts * size * sizeof *embeddings);
+    status = sizes != NULL && embeddings != NULL ? te_context_create(model, 0, &ctx)
+                                                 : TE_ERR_OUT_OF_MEMORY;
+    if (status == TE_OK) {
+        for (size_t i = 0; i < n_texts; i++) {
+            sizes[i] = strlen(texts[i]);
+        }
+        status = te_embed_batch(ctx, texts, sizes, n_texts, embeddings, n_texts * size);
+    }
+    if (status == TE_OK) {
+        print_embeddings(embeddings, n_texts, size, json);
+    } else {
+        fprintf(stderr, PROGRAM ": cannot embed: %s\n", te_status_string(status));
+    }
+    te_context_free(ctx);
+    free(embeddings);
+    free(sizes);
+    te_model_free(model);
+    return status == TE_OK ? EXIT_OK : EXIT_FAILED;
+}
+
 int main(int argc, char **argv) {
+    if (argc >= 2 && strcmp(argv[1], "embed") == 0) {
+        return cmd_embed(argc - 2, argv + 2);
+    }
     if (argc >= 2 && strcmp(argv[1], "inspect") == 0) {
         return cmd_inspect(argc - 2, argv + 2);
     }
