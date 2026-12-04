@@ -79,6 +79,18 @@ def build(mapping: dict[str, str]) -> bytes:
     return struct.pack("<I", len(trie)) + trie + bytes(normalized)
 
 
+def validate(charsmap: bytes) -> None:
+    """Raises ValueError unless the header and string table are what the C loader accepts."""
+    if len(charsmap) < 4:
+        raise ValueError("charsmap is shorter than its header")
+    (trie_size,) = struct.unpack_from("<I", charsmap)
+    if trie_size < 4 or trie_size % 4 or trie_size > len(charsmap) - 4:
+        raise ValueError(f"invalid charsmap trie size {trie_size}")
+    normalized = charsmap[4 + trie_size :]
+    if normalized and normalized[-1] != 0:
+        raise ValueError("charsmap strings do not end with NUL")
+
+
 def lookup(charsmap: bytes, text: bytes) -> list[tuple[int, bytes]]:
     """Returns (length, replacement) for every key that is a prefix of `text`, shortest first."""
     (trie_size,) = struct.unpack_from("<I", charsmap)

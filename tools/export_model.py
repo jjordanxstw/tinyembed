@@ -24,6 +24,7 @@ from typing import ClassVar
 
 import numpy as np
 
+import charsmap as charsmap_format
 import spm_model
 import temb
 
@@ -250,6 +251,10 @@ def tokenizer_tensors(vocab: Vocabulary, charsmap: bytes) -> list[tuple[str, np.
     offsets[1:] = np.cumsum([len(piece) for piece in encoded])
     tensors = []
     if charsmap:
+        try:
+            charsmap_format.validate(charsmap)
+        except ValueError as error:
+            raise ExportError(f"normalization map: {error}") from error
         tensors.append(("tokenizer.charsmap", np.frombuffer(charsmap, dtype=np.uint8)))
     tensors += [
         ("tokenizer.pieces", np.frombuffer(b"".join(encoded), dtype=np.uint8)),
