@@ -19,6 +19,7 @@ if(PROJECT_IS_TOP_LEVEL)
 endif()
 
 option(TINYEMBED_BUILD_TESTS "Build the test suite" ${PROJECT_IS_TOP_LEVEL})
+option(TINYEMBED_BUILD_CLI "Build the tinyembed-cli tool" ${PROJECT_IS_TOP_LEVEL})
 option(TINYEMBED_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(TINYEMBED_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
@@ -74,6 +75,12 @@ if(NOT BUILD_SHARED_LIBS)
 endif()
 
 tinyembed_set_warnings(tinyembed)
+
+if(TINYEMBED_BUILD_CLI)
+    add_executable(tinyembed-cli apps/cli/main.c)
+    target_link_libraries(tinyembed-cli PRIVATE tinyembed::tinyembed)
+    tinyembed_set_warnings(tinyembed-cli)
+endif()
 
 if(TINYEMBED_BUILD_TESTS)
     enable_testing()
