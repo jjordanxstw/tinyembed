@@ -1,0 +1,114 @@
+# tinyembed
+
+[![CI](https://github.com/jjordanxstw/tinyembed/actions/workflows/ci.yml/badge.svg)](https://github.com/jjordanxstw/tinyembed/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![C11](https://img.shields.io/badge/C-11-informational.svg)](CMakeLists.txt)
+
+Text embeddings in plain C. tinyembed is a small inference engine for
+multilingual sentence-embedding models, with no dependencies beyond the C
+standard library. Everything between the model weights and the output
+vector is written from scratch, so every step can be inspected, tested and
+optimised.
+
+> **Status:** early development. The build, CLI skeleton, tests and CI are in
+> place; work starts at [Phase 1](#roadmap). The code samples below show the
+> planned API, which may change.
+
+## Why
+
+Most applications get embeddings from a Python stack or a hosted API.
+tinyembed goes the other way:
+
+- **No dependencies.** C11 and the standard library. Link it into any
+  program, or call it from Go, Rust or Python through its C API.
+- **Built from scratch.** The tokenizer, transformer layers, pooling and
+  quantization are all implemented here.
+- **Checked against the reference.** Embeddings are compared with PyTorch
+  (target: cosine similarity above 0.999) and speed is benchmarked against
+  ONNX Runtime.
+
+The first target model is
+[multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small)
+(MIT license): a 12-layer encoder that produces 384-dimensional embeddings
+and supports Thai, English and about 100 other languages.
+
+## Planned usage
+
+```c
+#include <tinyembed/tinyembed.h>
+
+te_model *model = NULL;
+if (te_model_load("multilingual-e5-small.temb", &model) != TE_OK) {
+    /* handle the error */
+}
+
+float embedding[384];
+te_embed(model, "query: how do I deploy to production?", embedding, 384);
+
+te_model_free(model);
+```
+
+```bash
+tinyembed-cli embed --model multilingual-e5-small.temb "passage: hello world"
+```
+
+## Roadmap
+
+- [x] **Phase 0 - Foundations:** CMake build, CLI skeleton, tests,
+      sanitizers, CI on Linux, macOS and Windows
+- [ ] **Phase 1 - Weights:** a Python exporter from Hugging Face to a flat,
+      memory-mappable file, and a C loader that validates it
+- [ ] **Phase 2 - Tokenizer:** SentencePiece tokenization in C, checked token
+      for token against the Hugging Face tokenizer on Thai and English text
+- [ ] **Phase 3 - Forward pass (fp32):** embeddings, attention, feed-forward,
+      layer norm and mean pooling, matching PyTorch layer by layer
+- [ ] **Phase 4 - Performance:** thread pool, SIMD kernels (AVX2, ARM NEON)
+      and int8 quantization, with benchmarks against ONNX Runtime
+- [ ] **Phase 5 - Integration:** stable C API, CMake package, and examples
+      that call tinyembed from Go (cgo) and Python (ctypes)
+
+## Building
+
+Requires CMake 3.21 or newer and a C11 compiler (GCC, Clang or MSVC).
+
+```bash
+cmake --preset dev            # Debug build, warnings as errors
+cmake --build --preset dev
+ctest --preset dev
+./build/dev/bin/tinyembed-cli --version
+
+cmake --preset asan           # AddressSanitizer and UBSan (GCC or Clang)
+cmake --build --preset asan
+ctest --preset asan
+```
+
+With multi-config generators such as Visual Studio, binaries are placed in a
+per-configuration folder, for example `build/dev/bin/Debug/`.
+
+| CMake option | Default | Description |
+|---|---|---|
+| `TINYEMBED_BUILD_TESTS` | `ON` when top-level | Build the test suite |
+| `TINYEMBED_BUILD_CLI` | `ON` when top-level | Build `tinyembed-cli` |
+| `TINYEMBED_WARNINGS_AS_ERRORS` | `OFF` | Treat compiler warnings as errors |
+| `TINYEMBED_SANITIZE` | `OFF` | Build with AddressSanitizer and UBSan |
+| `BUILD_SHARED_LIBS` | `OFF` | Build a shared library instead of a static one |
+
+## Repository layout
+
+```text
+include/tinyembed/   Public header
+src/                 Library sources
+apps/cli/            tinyembed-cli
+tests/               Test executables, run with CTest
+cmake/               Build templates
+docs/                Architecture overview and decision records
+```
+
+A `tools/` folder with the Python exporter and reference scripts arrives in
+Phase 1. See [docs/architecture.md](docs/architecture.md) for the design and
+[CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
+
+## License
+
+[MIT](LICENSE). Model weights are not included in this repository; each model
+is distributed by its authors under its own license.
