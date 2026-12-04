@@ -7,14 +7,14 @@ function(tinyembed_test_settings target)
     endif()
 endfunction()
 
-# Builds tiny .temb model images for the tests, so no download is needed.
-add_library(tinyembed_test_fixture STATIC fixture.c)
-tinyembed_test_settings(tinyembed_test_fixture)
+# Assertion helpers, and a builder for tiny .temb model images so no download is needed.
+add_library(tinyembed_test_support STATIC test_util.c fixture.c)
+tinyembed_test_settings(tinyembed_test_support)
 
 # Adds a test executable built from tests/test_<name>.c and registers it with CTest.
 function(tinyembed_add_test name)
     add_executable(test_${name} test_${name}.c)
-    target_link_libraries(test_${name} PRIVATE tinyembed::tinyembed tinyembed_test_fixture)
+    target_link_libraries(test_${name} PRIVATE tinyembed::tinyembed tinyembed_test_support)
     tinyembed_test_settings(test_${name})
     add_test(NAME ${name} COMMAND test_${name})
 endfunction()
@@ -35,7 +35,7 @@ if(TARGET tinyembed-cli)
 
     # Writes the fixture model to a file for the CLI tests.
     add_executable(make_fixture make_fixture.c)
-    target_link_libraries(make_fixture PRIVATE tinyembed_test_fixture)
+    target_link_libraries(make_fixture PRIVATE tinyembed_test_support)
     tinyembed_test_settings(make_fixture)
     add_test(NAME cli_fixture_model COMMAND make_fixture cli_fixture.temb)
     set_tests_properties(cli_fixture_model PROPERTIES FIXTURES_SETUP cli_model)
