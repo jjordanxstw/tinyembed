@@ -589,6 +589,9 @@ te_status te_tokenize(const te_model *model, const char *text, size_t text_size,
     if (model == NULL || (text == NULL && text_size > 0) || (ids == NULL && max_ids > 0)) {
         return TE_ERR_INVALID_ARGUMENT;
     }
+    if (text == NULL) {
+        text = ""; /* no pointer arithmetic on NULL, even with a zero offset */
+    }
     return te_tokenizer_encode(&model->tokenizer, (const unsigned char *)text, text_size, ids,
                                max_ids, n_ids);
 }
