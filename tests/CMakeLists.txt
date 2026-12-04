@@ -22,6 +22,7 @@ endfunction()
 tinyembed_add_test(version)
 tinyembed_add_test(status)
 tinyembed_add_test(loader)
+tinyembed_add_test(corrupt)
 tinyembed_add_test(model_file)
 
 if(TARGET tinyembed-cli)
