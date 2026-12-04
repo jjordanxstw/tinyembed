@@ -16,11 +16,21 @@ dev = [
 ]
 # Reference implementations, used to generate expected outputs.
 reference = [
+    "torch>=2.6",
     "transformers>=5.26,<6",
 ]
 
 [tool.uv]
 package = false
+
+# PyTorch comes from its CPU-only index: the default Linux wheels bundle CUDA (several GB).
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -34,4 +44,11 @@ target-version = "py311"
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["charsmap", "export_model", "helpers", "make_tokenizer_cases", "spm_model", "temb"]
+known-first-party = [
+    "charsmap",
+    "export_model",
+    "helpers",
+    "make_tokenizer_cases",
+    "spm_model",
+    "temb",
+]
