@@ -10,6 +10,9 @@ endfunction()
 # Assertion helpers, and a builder for tiny .temb model images so no download is needed.
 add_library(tinyembed_test_support STATIC test_util.c fixture.c)
 tinyembed_test_settings(tinyembed_test_support)
+if(NOT MSVC)
+    target_link_libraries(tinyembed_test_support PUBLIC m)
+endif()
 
 # Adds a test executable built from tests/test_<name>.c and registers it with CTest.
 # Extra arguments are passed to the test program.
@@ -26,6 +29,13 @@ tinyembed_add_test(loader)
 tinyembed_add_test(corrupt)
 tinyembed_add_test(model_file)
 tinyembed_add_test(tokenizer)
+
+# The kernels are internal and a shared library does not export them, so this test compiles them.
+add_executable(test_kernels test_kernels.c "${PROJECT_SOURCE_DIR}/src/kernels.c")
+target_include_directories(test_kernels PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(test_kernels PRIVATE tinyembed_test_support)
+tinyembed_test_settings(test_kernels)
+add_test(NAME kernels COMMAND test_kernels)
 
 # Compares token IDs on the real model with the Hugging Face tokenizer (skipped without the model).
 if(TINYEMBED_REQUIRE_TEST_MODEL)

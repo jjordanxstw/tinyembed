@@ -56,7 +56,12 @@ endif()
 
 configure_file(cmake/version.h.in "${PROJECT_BINARY_DIR}/include/tinyembed/version.h" @ONLY)
 
-set(TINYEMBED_SOURCES src/tinyembed.c src/model.c src/tokenizer.c src/unicode_data.c)
+set(TINYEMBED_SOURCES
+    src/tinyembed.c
+    src/model.c
+    src/tokenizer.c
+    src/unicode_data.c
+    src/kernels.c)
 if(WIN32)
     list(APPEND TINYEMBED_SOURCES src/platform_win32.c)
 else()
@@ -82,6 +87,11 @@ set_target_properties(tinyembed PROPERTIES
 
 if(NOT BUILD_SHARED_LIBS)
     target_compile_definitions(tinyembed PUBLIC TINYEMBED_STATIC_DEFINE)
+endif()
+
+# Functions such as erf and exp live in a separate math library on Unix-like systems.
+if(NOT MSVC)
+    target_link_libraries(tinyembed PRIVATE m)
 endif()
 
 tinyembed_set_warnings(tinyembed)

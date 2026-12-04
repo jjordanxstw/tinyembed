@@ -1,0 +1,55 @@
+/*
+ * Numerical kernels of the forward pass: plain scalar C, single-threaded,
+ * on row-major float arrays. None of them allocates. The math is described
+ * in docs/forward-pass.md. Internal to the library.
+ */
+#ifndef TINYEMBED_KERNELS_H
+#define TINYEMBED_KERNELS_H
+
+#include <stddef.h>
+
+/* Dot product of two vectors of `n` floats, summed in order in single precision. */
+float te_dot(const float *a, const float *b, size_t n);
+
+/*
+ * Matrix multiply with transposed weights, the layout of PyTorch's nn.Linear:
+ *   y[r][o] = bias[o] + sum over i of x[r][i] * w[o][i]
+ * for every row r < rows and output o < out_dim. `x` is rows x in_dim, `w`
+ * is out_dim x in_dim and `y` is rows x out_dim. `bias` may be NULL. `y` must
+ * not overlap `x` or `w`.
+ */
+void te_linear(float *y, const float *x, const float *w, const float *bias, size_t rows,
+               size_t in_dim, size_t out_dim);
+
+/* Adds `a` times `x` to `y`: y[i] += a * x[i] for i < n. */
+void te_axpy(float *y, float a, const float *x, size_t n);
+
+/* Adds `x` to `y`: y[i] += x[i] for i < n. */
+void te_add(float *y, const float *x, size_t n);
+
+/*
+ * Layer normalization of each row of `x` (rows x dim), in place:
+ *   x = (x - mean) / sqrt(variance + eps) * gamma + beta
+ * with the mean and the biased variance of the row, computed in double
+ * precision. `dim` must not be 0.
+ */
+void te_layer_norm(float *x, const float *gamma, const float *beta, size_t rows, size_t dim,
+                   float eps);
+
+/* Exact GELU in place: x * Phi(x) = x / 2 * (1 + erf(x / sqrt(2))), for n values. */
+void te_gelu(float *x, size_t n);
+
+/*
+ * Softmax in place over `n` values (n > 0): exp(x[i] - max) divided by the
+ * sum of those terms, so large inputs cannot overflow. The sum is computed
+ * in double precision.
+ */
+void te_softmax(float *x, size_t n);
+
+/*
+ * Divides `x` by its L2 norm, or by 1e-12 if the norm is smaller, as
+ * torch.nn.functional.normalize does; a zero vector stays zero.
+ */
+void te_l2_normalize(float *x, size_t n);
+
+#endif /* TINYEMBED_KERNELS_H */
