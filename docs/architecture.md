@@ -18,7 +18,7 @@ proposed ADRs in [adr/](adr/).
 - GPU support (for now)
 - A general-purpose tensor library. Only what encoder models need is built.
 
-## Components *(planned)*
+## Components
 
 ```text
   text --> tokenizer --> token IDs --> encoder forward pass --> pooling --> L2 normalize --> vector
@@ -27,22 +27,35 @@ proposed ADRs in [adr/](adr/).
                  vocabulary (from file)   weights (memory-mapped from file)
 ```
 
-| Component | Responsibility |
-|---|---|
-| Loader | Memory-maps the weight file and validates its header, tensor table and alignment |
-| Tokenizer | SentencePiece tokenization, special tokens, truncation |
-| Kernels | Matrix multiply, layer norm, GELU, softmax; scalar first, then SIMD |
-| Encoder | Embedding lookup, self-attention and feed-forward blocks |
-| Pooling | Mean pooling over tokens, then L2 normalization |
-| Thread pool | Splits matrix multiplies across cores |
-| Quantization | int8 weights with per-row scales |
+| Component | Responsibility | Source |
+|---|---|---|
+| Loader | Memory-maps the weight file and validates its header, tensor table, alignment and vocabulary | `src/model.c` |
+| Portability layer | Read-only file mapping over POSIX `mmap` and Win32 `MapViewOfFile`; the only code that calls OS APIs | `src/platform*.c` |
+| Tokenizer *(planned)* | SentencePiece tokenization, special tokens, truncation | |
+| Kernels *(planned)* | Matrix multiply, layer norm, GELU, softmax; scalar first, then SIMD | |
+| Encoder *(planned)* | Embedding lookup, self-attention and feed-forward blocks | |
+| Pooling *(planned)* | Mean pooling over tokens, then L2 normalization | |
+| Thread pool *(planned)* | Splits matrix multiplies across cores | |
+| Quantization *(planned)* | int8 weights with per-row scales | |
+
+## Weight file
+
+One `.temb` file holds a model's hyperparameters, weights and tokenizer
+vocabulary: a 128-byte header, a table of named tensors, and the tensor data,
+each tensor 64-byte aligned so it can be used straight from the memory map.
+[weight-format.md](weight-format.md) specifies the layout and every check
+the loader makes. A model can also be loaded from a buffer that is already
+in memory (`te_model_load_from_memory`), which the tests use and which allows
+embedding a model in a program.
 
 ## API design
 
 - **Opaque handles:** `te_model` (immutable weights and vocabulary) and,
   later, `te_context` (per-thread scratch memory).
 - **Error codes:** every fallible function returns a `te_status`; outputs go
-  through pointer arguments.
+  through pointer arguments. The codes are specific enough to tell a
+  truncated file from a misaligned or overlapping tensor, and
+  `te_status_string` describes each one.
 - **Caller-owned output:** the caller passes the output buffer and its size.
 - **Thread safety:** a loaded model is read-only and can be shared by
   threads; each thread uses its own context.
