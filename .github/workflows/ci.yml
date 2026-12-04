@@ -92,3 +92,36 @@ jobs:
         run: cmake --build --preset asan
       - name: Test
         run: ctest --preset asan
+
+  model:
+    name: Real model tests (ASan and UBSan)
+    runs-on: ubuntu-latest
+    env:
+      HF_HOME: ${{ github.workspace }}/.cache/huggingface
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.12"
+          enable-cache: true
+          cache-dependency-glob: tools/uv.lock
+      - name: Find the pinned model revision
+        id: model
+        run: |
+          revision=$(sed -n 's/^DEFAULT_REVISION = "\([0-9a-f]*\)"$/\1/p' tools/export_model.py)
+          test -n "$revision"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      # The download is about 470 MB, so it is kept between runs (ADR 0006).
+      - name: Restore the Hugging Face download
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.HF_HOME }}
+          key: huggingface-multilingual-e5-small-${{ steps.model.outputs.revision }}
+      - name: Export the model
+        run: uv run --project tools --locked tools/export_model.py --output models/multilingual-e5-small.temb
+      - name: Configure
+        run: cmake --preset asan -DCMAKE_C_COMPILER=clang -DTINYEMBED_REQUIRE_TEST_MODEL=ON
+      - name: Build
+        run: cmake --build --preset asan
+      - name: Test
+        run: ctest --preset asan

@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TINYEMBED_TEST_MODEL` and `TINYEMBED_REQUIRE_TEST_MODEL` CMake options for
   tests that need the exported model.
 - `docs/tokenizer.md` and decision records 0005 and 0006.
+- CI job that exports the real model (with the Hugging Face download cached)
+  and runs the whole test suite with sanitizers, the model tests included.
 
 ### Changed
 
