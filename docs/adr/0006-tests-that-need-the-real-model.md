@@ -1,6 +1,6 @@
 # 6. Tests that need the real model: skipped locally, required in CI
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-04
 
 ## Context

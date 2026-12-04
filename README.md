@@ -10,10 +10,10 @@ standard library. Everything between the model weights and the output
 vector is written from scratch, so every step can be inspected, tested and
 optimised.
 
-> **Status:** early development. Models can be exported to a `.temb` file,
-> loaded and inspected in C, and text can be tokenized exactly like the Hugging
-> Face tokenizer. Inference does not exist yet. The code samples below show the
-> planned API, which may change.
+> **Status:** early development; Phases 1 and 2 are done. Models can be
+> exported to a `.temb` file, loaded and inspected in C, and text can be
+> tokenized exactly like the Hugging Face tokenizer. Inference does not exist
+> yet. The code samples below show the planned API, which may change.
 
 ## Why
 
@@ -59,7 +59,7 @@ tinyembed-cli embed --model multilingual-e5-small.temb "passage: hello world"
       sanitizers, CI on Linux, macOS and Windows
 - [x] **Phase 1 - Weights:** a Python exporter from Hugging Face to a flat,
       memory-mappable file, and a C loader that validates it
-- [ ] **Phase 2 - Tokenizer:** SentencePiece tokenization in C, checked token
+- [x] **Phase 2 - Tokenizer:** SentencePiece tokenization in C, checked token
       for token against the Hugging Face tokenizer on Thai and English text
 - [ ] **Phase 3 - Forward pass (fp32):** embeddings, attention, feed-forward,
       layer norm and mean pooling, matching PyTorch layer by layer
