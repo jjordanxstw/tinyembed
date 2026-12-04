@@ -53,7 +53,14 @@ endif()
 
 configure_file(cmake/version.h.in "${PROJECT_BINARY_DIR}/include/tinyembed/version.h" @ONLY)
 
-add_library(tinyembed src/tinyembed.c)
+set(TINYEMBED_SOURCES src/tinyembed.c)
+if(WIN32)
+    list(APPEND TINYEMBED_SOURCES src/platform_win32.c)
+else()
+    list(APPEND TINYEMBED_SOURCES src/platform_posix.c)
+endif()
+
+add_library(tinyembed ${TINYEMBED_SOURCES})
 add_library(tinyembed::tinyembed ALIAS tinyembed)
 
 generate_export_header(tinyembed
