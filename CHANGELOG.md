@@ -64,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tests of the kernels, of the forward pass against a double-precision
   implementation on the fixture model, and of the real model against PyTorch.
 - `docs/forward-pass.md` and decision record 0008.
+- `tinyembed-cli embed`, which prints the embeddings of one or more texts,
+  as plain numbers or as JSON (`--json`).
 
 ### Changed
 
