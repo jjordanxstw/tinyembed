@@ -1,0 +1,33 @@
+[project]
+name = "tinyembed-tools"
+version = "0.1.0"
+description = "Exporter and reference scripts for tinyembed (not used at runtime)"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+    "huggingface-hub>=0.24",
+    "numpy>=1.26",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["export_model", "helpers", "spm_model", "temb"]
