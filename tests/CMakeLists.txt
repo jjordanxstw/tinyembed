@@ -59,4 +59,10 @@ if(TARGET tinyembed-cli)
         "-DEXPECT_STDERR_REGEX=inspect needs exactly one model file")
     tinyembed_add_cli_test(cli_inspect_rejects_two_files "inspect,a.temb,b.temb" 2
         "-DEXPECT_STDERR_REGEX=inspect needs exactly one model file")
+    tinyembed_add_cli_test(cli_tokenize "tokenize,cli_fixture.temb,hello world" 0
+        "-DEXPECT_STDOUT_FILE=${CMAKE_CURRENT_SOURCE_DIR}/data/tokenize_fixture.txt")
+    tinyembed_add_cli_test(cli_tokenize_needs_text "tokenize,cli_fixture.temb" 2
+        "-DEXPECT_STDERR_REGEX=tokenize needs a model file and a text")
+    tinyembed_add_cli_test(cli_tokenize_missing_file "tokenize,does_not_exist.temb,hello" 1
+        "-DEXPECT_STDERR_REGEX=cannot load 'does_not_exist.temb'")
 endif()
