@@ -39,3 +39,33 @@ const char *te_status_string(te_status status) {
     }
     return "unknown status";
 }
+
+const char *te_dtype_name(te_dtype dtype) {
+    switch (dtype) {
+    case TE_DTYPE_F32:
+        return "f32";
+    case TE_DTYPE_F16:
+        return "f16";
+    case TE_DTYPE_I32:
+        return "i32";
+    case TE_DTYPE_I8:
+        return "i8";
+    case TE_DTYPE_U8:
+        return "u8";
+    }
+    return "unknown";
+}
+
+size_t te_dtype_size(te_dtype dtype) {
+    switch (dtype) {
+    case TE_DTYPE_F32:
+    case TE_DTYPE_I32:
+        return 4;
+    case TE_DTYPE_F16:
+        return 2;
+    case TE_DTYPE_I8:
+    case TE_DTYPE_U8:
+        return 1;
+    }
+    return 0;
+}
