@@ -31,7 +31,7 @@ proposed ADRs in [adr/](adr/).
 |---|---|---|
 | Loader | Memory-maps the weight file and validates its header, tensor table, alignment and vocabulary | `src/model.c` |
 | Portability layer | Read-only file mapping over POSIX `mmap` and Win32 `MapViewOfFile`; the only code that calls OS APIs | `src/platform*.c` |
-| Tokenizer *(planned)* | SentencePiece tokenization, special tokens, truncation | |
+| Tokenizer | SentencePiece unigram tokenization that matches the Hugging Face tokenizer ([tokenizer.md](tokenizer.md)) | `src/tokenizer.c`, `src/unicode_data.c` |
 | Kernels *(planned)* | Matrix multiply, layer norm, GELU, softmax; scalar first, then SIMD | |
 | Encoder *(planned)* | Embedding lookup, self-attention and feed-forward blocks | |
 | Pooling *(planned)* | Mean pooling over tokens, then L2 normalization | |
@@ -41,7 +41,9 @@ proposed ADRs in [adr/](adr/).
 Offline tools, written in Python and never used at runtime, live in
 `tools/`. The exporter (`tools/export_model.py`) converts a Hugging Face
 checkpoint into a `.temb` file; see
-[ADR 0004](adr/0004-python-tools-as-a-uv-project.md).
+[ADR 0004](adr/0004-python-tools-as-a-uv-project.md). Generators there
+produce the Unicode table of the tokenizer and the expected outputs of the
+tests, which are committed.
 
 ## Weight file
 
@@ -73,12 +75,15 @@ embedding a model in a program.
   length when the context is created.
 - The forward pass does not allocate.
 
-## Verification *(planned)*
+## Verification
 
-A Python reference script in `tools/` runs the Hugging Face model on a test
-corpus and saves token IDs, the output of every layer and the final
-embeddings. The C tests compare against these files layer by layer, so a
-mismatch points straight at the layer that is wrong.
+Python scripts in `tools/` run the Hugging Face reference on a test corpus
+and save the expected outputs in `tests/data/`. Token IDs are compared today
+(`tools/make_tokenizer_cases.py`); the output of every layer and the final
+embeddings follow in Phase 3 *(planned)*, so a mismatch points straight at
+the layer that is wrong. Tests that need the real model are skipped without
+it and required in CI
+([ADR 0006](adr/0006-tests-that-need-the-real-model.md)).
 
 | Check | Tolerance |
 |---|---|

@@ -198,8 +198,10 @@ at the length of `tokenizer.pieces`. The token at `unk_id` has type
 
 `tokenizer.charsmap` is the `precompiled_charsmap` of the SentencePiece
 `NormalizerSpec`, copied unchanged: a double-array trie that maps input
-strings to their normalized form. The loader only checks that it is a byte
-vector; the tokenizer checks its structure before using it.
+strings to their normalized form. The loader checks that the trie size is a
+positive multiple of 4 that fits in the tensor and that the last replacement
+string ends with NUL; every lookup checks its trie indexes, so a damaged trie
+cannot cause reads outside the tensor.
 
 ### XLM-RoBERTa token IDs
 
