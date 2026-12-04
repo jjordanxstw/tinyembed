@@ -24,6 +24,7 @@ tinyembed_add_test(status)
 tinyembed_add_test(loader)
 tinyembed_add_test(corrupt)
 tinyembed_add_test(model_file)
+tinyembed_add_test(tokenizer)
 
 if(TARGET tinyembed-cli)
     add_test(NAME cli_version COMMAND tinyembed-cli --version)

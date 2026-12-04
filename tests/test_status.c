@@ -4,7 +4,7 @@
 #include "tinyembed/tinyembed.h"
 
 #define FIRST_STATUS TE_OK
-#define LAST_STATUS TE_ERR_NOT_FOUND
+#define LAST_STATUS TE_ERR_BUFFER_TOO_SMALL
 
 static void test_every_status_has_a_distinct_description(void) {
     for (int a = FIRST_STATUS; a <= LAST_STATUS; a++) {
@@ -25,6 +25,7 @@ static void test_status_values_are_stable(void) {
     CHECK(TE_ERR_IO == 3);
     CHECK(TE_ERR_TRUNCATED == 6);
     CHECK(TE_ERR_NOT_FOUND == 14);
+    CHECK(TE_ERR_BUFFER_TOO_SMALL == 15);
 }
 
 static void test_unknown_status(void) {

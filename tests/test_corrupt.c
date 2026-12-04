@@ -358,6 +358,31 @@ static void test_tokenizer_data(void) {
                  TE_ERR_BAD_MODEL);
 }
 
+/* The normalization map's header and string table are checked when the model loads. */
+static void test_normalization_map(void) {
+    const size_t charsmap = data_of("tokenizer.charsmap");
+    const uint32_t size =
+        (uint32_t)fx_get_u64(valid.data + entry("tokenizer.charsmap", FX_ENT_SIZE));
+    const uint32_t largest = (size - 4) & ~3u;                       /* largest trie that fits */
+    CHECK_EQ_INT(with_u32(charsmap, 0), TE_ERR_BAD_MODEL);           /* no trie */
+    CHECK_EQ_INT(with_u32(charsmap, 6), TE_ERR_BAD_MODEL);           /* not whole units */
+    CHECK_EQ_INT(with_u32(charsmap, largest + 4), TE_ERR_BAD_MODEL); /* past the end */
+    CHECK_EQ_INT(with_u32(charsmap, UINT32_MAX - 3), TE_ERR_BAD_MODEL);
+    CHECK_EQ_INT(with_u32(charsmap, largest), TE_OK); /* fewer strings, still NUL-ended */
+    /* The last replacement string must end with a NUL. */
+    CHECK_EQ_INT(with_bytes(charsmap + size - 1, "x", 1), TE_ERR_BAD_MODEL);
+
+    /* A map shorter than its own header. */
+    fixture f;
+    if (copy_valid(&f) == 0) {
+        size_t e = entry("tokenizer.charsmap", 0);
+        fx_put_u32(f.data + e + FX_ENT_SHAPE, 3);
+        fx_put_u64(f.data + e + FX_ENT_SIZE, 3);
+        CHECK_EQ_INT(load_prefix(&f, f.size), TE_ERR_BAD_MODEL);
+        fixture_free(&f);
+    }
+}
+
 /* Any single corrupted byte must give a clean result: no crash and no overread. */
 static void test_every_byte(void) {
     fixture f;
@@ -396,6 +421,7 @@ int main(void) {
     test_tensor_types_and_shapes();
     test_tensor_offsets();
     test_tokenizer_data();
+    test_normalization_map();
     test_every_byte();
     fixture_free(&valid);
     return TEST_EXIT_CODE();
