@@ -1,7 +1,13 @@
-add_executable(test_version test_version.c)
-target_link_libraries(test_version PRIVATE tinyembed::tinyembed)
-tinyembed_set_warnings(test_version)
-add_test(NAME version COMMAND test_version)
+# Adds a test executable built from tests/<name>.c and registers it with CTest.
+function(tinyembed_add_test name)
+    add_executable(test_${name} test_${name}.c ${ARGN})
+    target_link_libraries(test_${name} PRIVATE tinyembed::tinyembed)
+    tinyembed_set_warnings(test_${name})
+    add_test(NAME ${name} COMMAND test_${name})
+endfunction()
+
+tinyembed_add_test(version)
+tinyembed_add_test(status)
 
 if(TARGET tinyembed-cli)
     add_test(NAME cli_version COMMAND tinyembed-cli --version)
