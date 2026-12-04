@@ -12,11 +12,12 @@ add_library(tinyembed_test_support STATIC test_util.c fixture.c)
 tinyembed_test_settings(tinyembed_test_support)
 
 # Adds a test executable built from tests/test_<name>.c and registers it with CTest.
+# Extra arguments are passed to the test program.
 function(tinyembed_add_test name)
     add_executable(test_${name} test_${name}.c)
     target_link_libraries(test_${name} PRIVATE tinyembed::tinyembed tinyembed_test_support)
     tinyembed_test_settings(test_${name})
-    add_test(NAME ${name} COMMAND test_${name})
+    add_test(NAME ${name} COMMAND test_${name} ${ARGN})
 endfunction()
 
 tinyembed_add_test(version)
@@ -25,6 +26,14 @@ tinyembed_add_test(loader)
 tinyembed_add_test(corrupt)
 tinyembed_add_test(model_file)
 tinyembed_add_test(tokenizer)
+
+# Compares token IDs on the real model with the Hugging Face tokenizer (skipped without the model).
+if(TINYEMBED_REQUIRE_TEST_MODEL)
+    set(require_model --require)
+endif()
+tinyembed_add_test(tokenizer_model "${CMAKE_CURRENT_SOURCE_DIR}/data/tokenizer_cases.tsv"
+    "${TINYEMBED_TEST_MODEL}" ${require_model})
+set_tests_properties(tokenizer_model PROPERTIES SKIP_RETURN_CODE 77)
 
 if(TARGET tinyembed-cli)
     add_test(NAME cli_version COMMAND tinyembed-cli --version)
