@@ -74,7 +74,9 @@ def render(ranges: list[tuple[int, int, str]]) -> str:
         "",
         "const te_gcb_range te_gcb_ranges[] = {",
     ]
-    lines += [f"    {{0x{first:04X}, 0x{last:04X}, {CATEGORIES[cat]}}}," for first, last, cat in ranges]
+    lines += [
+        f"    {{0x{first:04X}, 0x{last:04X}, {CATEGORIES[cat]}}}," for first, last, cat in ranges
+    ]
     lines += [
         "};",
         "",
