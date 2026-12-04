@@ -16,3 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI for formatting, builds on Linux, macOS and Windows (static and shared),
   and sanitizers, plus Dependabot.
 - README, architecture overview, decision records and contributing guide.
+- `te_status` error codes and `te_status_string`.
+- Loader for `.temb` model files (`te_model_load`, `te_model_load_from_memory`,
+  `te_model_free` and accessors for the settings and tensors). It checks
+  every offset, size, alignment and count before use.
+- Read-only memory mapping of files on POSIX and Windows, with UTF-8 paths on
+  Windows.
+- `tinyembed-cli inspect`, which prints a model's settings and tensor table.
+- Specification of the `.temb` format in `docs/weight-format.md`.

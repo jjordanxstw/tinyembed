@@ -10,9 +10,9 @@ standard library. Everything between the model weights and the output
 vector is written from scratch, so every step can be inspected, tested and
 optimised.
 
-> **Status:** early development. The build, CLI skeleton, tests and CI are in
-> place; work starts at [Phase 1](#roadmap). The code samples below show the
-> planned API, which may change.
+> **Status:** early development, in [Phase 1](#roadmap). The model file
+> loader and `tinyembed-cli inspect` work; tokenization and inference do not
+> exist yet. The code samples below show the planned API, which may change.
 
 ## Why
 
@@ -101,7 +101,7 @@ src/                 Library sources
 apps/cli/            tinyembed-cli
 tests/               Test executables, run with CTest
 cmake/               Build templates
-docs/                Architecture overview and decision records
+docs/                Architecture overview, weight format and decision records
 ```
 
 A `tools/` folder with the Python exporter and reference scripts arrives in
