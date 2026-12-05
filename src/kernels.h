@@ -42,6 +42,14 @@ void te_linear_q8_columns(float *y, const float *x, const int8_t *w, const float
                           size_t group_size, const float *bias, size_t rows, size_t in_dim,
                           size_t out_dim, size_t o_begin, size_t o_end);
 
+/*
+ * Number of outputs a matrix multiply computes at a time, a multiple of 4:
+ * enough weight rows of `in_dim` elements of `element_size` bytes to fill
+ * about 128 KiB, so that they stay in cache while every input row passes
+ * through them instead of being read again for each row.
+ */
+size_t te_output_block(size_t in_dim, size_t element_size);
+
 /* Adds `a` times `x` to `y`: y[i] += a * x[i] for i < n. */
 void te_axpy(float *y, float a, const float *x, size_t n);
 

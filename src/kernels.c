@@ -31,14 +31,23 @@ float te_dot(const float *a, const float *b, size_t n) {
     return sum;
 }
 
+size_t te_output_block(size_t in_dim, size_t element_size) {
+    size_t block = (size_t)128 * 1024 / (in_dim * element_size + 1) / 4 * 4;
+    return block < 4 ? 4 : block;
+}
+
 void te_linear_columns(float *y, const float *x, const float *w, const float *bias, size_t rows,
                        size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end) {
-    for (size_t r = 0; r < rows; r++) {
-        const float *x_row = x + r * in_dim;
-        float *y_row = y + r * out_dim;
-        for (size_t o = o_begin; o < o_end; o++) {
-            float sum = te_dot(x_row, w + o * in_dim, in_dim);
-            y_row[o] = bias != NULL ? sum + bias[o] : sum;
+    const size_t block = te_output_block(in_dim, sizeof(float));
+    for (size_t ob = o_begin; ob < o_end; ob += block) {
+        const size_t oe = o_end - ob > block ? ob + block : o_end;
+        for (size_t r = 0; r < rows; r++) {
+            const float *x_row = x + r * in_dim;
+            float *y_row = y + r * out_dim;
+            for (size_t o = ob; o < oe; o++) {
+                float sum = te_dot(x_row, w + o * in_dim, in_dim);
+                y_row[o] = bias != NULL ? sum + bias[o] : sum;
+            }
         }
     }
 }
@@ -52,21 +61,25 @@ void te_linear_q8_columns(float *y, const float *x, const int8_t *w, const float
                           size_t group_size, const float *bias, size_t rows, size_t in_dim,
                           size_t out_dim, size_t o_begin, size_t o_end) {
     const size_t n_groups = in_dim / group_size;
-    for (size_t r = 0; r < rows; r++) {
-        const float *x_row = x + r * in_dim;
-        float *y_row = y + r * out_dim;
-        for (size_t o = o_begin; o < o_end; o++) {
-            const int8_t *w_row = w + o * in_dim;
-            const float *s_row = scales + o * n_groups;
-            float sum = 0.0f;
-            for (size_t g = 0; g < n_groups; g++) {
-                float part = 0.0f;
-                for (size_t i = g * group_size; i < (g + 1) * group_size; i++) {
-                    part += x_row[i] * (float)w_row[i];
+    const size_t block = te_output_block(in_dim, sizeof(int8_t));
+    for (size_t ob = o_begin; ob < o_end; ob += block) {
+        const size_t oe = o_end - ob > block ? ob + block : o_end;
+        for (size_t r = 0; r < rows; r++) {
+            const float *x_row = x + r * in_dim;
+            float *y_row = y + r * out_dim;
+            for (size_t o = ob; o < oe; o++) {
+                const int8_t *w_row = w + o * in_dim;
+                const float *s_row = scales + o * n_groups;
+                float sum = 0.0f;
+                for (size_t g = 0; g < n_groups; g++) {
+                    float part = 0.0f;
+                    for (size_t i = g * group_size; i < (g + 1) * group_size; i++) {
+                        part += x_row[i] * (float)w_row[i];
+                    }
+                    sum += part * s_row[g];
                 }
-                sum += part * s_row[g];
+                y_row[o] = bias != NULL ? sum + bias[o] : sum;
             }
-            y_row[o] = bias != NULL ? sum + bias[o] : sum;
         }
     }
 }
