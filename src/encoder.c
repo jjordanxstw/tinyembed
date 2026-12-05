@@ -114,6 +114,8 @@ struct te_context {
     size_t n_threads;
     te_thread_pool *pool; /* NULL with one thread */
     float *scores;        /* n_threads x max_tokens: attention weights of one query per thread */
+    float *q8_scratch;    /* n_threads x q8_scratch_floats: int8 weights converted to floats */
+    size_t q8_scratch_floats; /* 0 if the model has no int8 weights */
 };
 
 /* ---- Arena ------------------------------------------------------------------ */
@@ -276,6 +278,17 @@ te_status te_context_create(const te_model *model, size_t max_tokens, te_context
 
     te_status status = find_weights(ctx);
     if (status == TE_OK) {
+        /* Scratch for the widest int8 matrix rows, if there are any. */
+        for (size_t j = 0; j < N_LAYER_TENSORS; j++) {
+            const weight *w = &ctx->layers[0].w[j];
+            if (w->q8 != NULL) {
+                size_t in_dim =
+                    j == OUTPUT_WEIGHT ? config->intermediate_size : config->hidden_size;
+                size_t floats = te_q8_scratch_floats(in_dim);
+                ctx->q8_scratch_floats =
+                    floats > ctx->q8_scratch_floats ? floats : ctx->q8_scratch_floats;
+            }
+        }
         status = te_context_set_threads(ctx, 1);
     }
     if (status != TE_OK) {
@@ -292,6 +305,7 @@ void te_context_free(te_context *ctx) {
     }
     te_thread_pool_free(ctx->pool);
     free(ctx->scores);
+    free(ctx->q8_scratch);
     free(ctx->memory);
     free(ctx);
 }
@@ -304,11 +318,19 @@ size_t te_context_max_tokens(const te_context *ctx) {
 static te_status start_threads(te_context *ctx, size_t n_threads) {
     te_thread_pool_free(ctx->pool);
     free(ctx->scores);
+    free(ctx->q8_scratch);
     ctx->pool = NULL;
+    ctx->q8_scratch = NULL;
     ctx->n_threads = 1;
     ctx->scores = calloc(n_threads * ctx->max_tokens, sizeof *ctx->scores);
     if (ctx->scores == NULL) {
         return TE_ERR_OUT_OF_MEMORY;
+    }
+    if (ctx->q8_scratch_floats > 0) {
+        ctx->q8_scratch = malloc(n_threads * ctx->q8_scratch_floats * sizeof *ctx->q8_scratch);
+        if (ctx->q8_scratch == NULL) {
+            return TE_ERR_OUT_OF_MEMORY;
+        }
     }
     if (n_threads > 1) {
         te_status status = te_thread_pool_create(n_threads, &ctx->pool);
@@ -360,6 +382,7 @@ static void parallel(te_context *ctx, te_task_fn fn, void *arg, size_t n_items) 
 }
 
 typedef struct linear_job {
+    te_context *ctx;
     const te_kernels *kernels;
     float *y;
     const float *x;
@@ -370,20 +393,20 @@ typedef struct linear_job {
 
 static void linear_task(void *arg, size_t begin, size_t end, size_t thread) {
     const linear_job *j = arg;
-    (void)thread;
     if (j->w->q8 != NULL) {
-        j->kernels->linear_q8_columns(j->y, j->x, j->w->q8, j->w->scales, j->w->group_size, j->bias,
-                                      j->rows, j->in_dim, j->out_dim, begin, end);
+        float *scratch = j->ctx->q8_scratch + thread * j->ctx->q8_scratch_floats;
+        te_linear_q8_with(j->kernels, j->y, j->x, j->w->q8, j->w->scales, j->w->group_size, j->bias,
+                          j->rows, j->in_dim, j->out_dim, begin, end, scratch);
     } else {
-        j->kernels->linear_columns(j->y, j->x, j->w->f32, j->bias, j->rows, j->in_dim, j->out_dim,
-                                   begin, end);
+        te_linear_with(j->kernels, j->y, j->x, j->w->f32, j->bias, j->rows, j->in_dim, j->out_dim,
+                       begin, end);
     }
 }
 
 /* y = x W^T + bias, with the output columns split across threads. */
 static void linear(te_context *ctx, float *y, const float *x, const weight *w, const float *bias,
                    size_t rows, size_t in_dim, size_t out_dim) {
-    linear_job job = {ctx->kernels, y, x, w, bias, rows, in_dim, out_dim};
+    linear_job job = {ctx, ctx->kernels, y, x, w, bias, rows, in_dim, out_dim};
     parallel(ctx, linear_task, &job, out_dim);
 }
 

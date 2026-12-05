@@ -240,7 +240,7 @@ static void check_kernel_set(const te_kernels *k) {
         }
     }
 
-    /* linear_columns: each output equals k->dot exactly, however the outputs are split. */
+    /* te_linear_with: each output equals k->dot exactly, however the outputs are split. */
     const size_t in_dims[] = {1, 7, 8, 16, 24, 37, MAX_N};
     for (size_t t = 0; t < sizeof in_dims / sizeof in_dims[0]; t++) {
         const size_t in = in_dims[t];
@@ -254,10 +254,10 @@ static void check_kernel_set(const te_kernels *k) {
             bias[o] = uniform();
         }
         float whole[ROWS * MAX_OUT], parts[ROWS * MAX_OUT], scalar[ROWS * MAX_OUT];
-        k->linear_columns(whole, x, w, bias, ROWS, in, MAX_OUT, 0, MAX_OUT);
-        k->linear_columns(parts, x, w, bias, ROWS, in, MAX_OUT, 0, 3);
-        k->linear_columns(parts, x, w, bias, ROWS, in, MAX_OUT, 3, 9);
-        k->linear_columns(parts, x, w, bias, ROWS, in, MAX_OUT, 9, MAX_OUT);
+        te_linear_with(k, whole, x, w, bias, ROWS, in, MAX_OUT, 0, MAX_OUT);
+        te_linear_with(k, parts, x, w, bias, ROWS, in, MAX_OUT, 0, 3);
+        te_linear_with(k, parts, x, w, bias, ROWS, in, MAX_OUT, 3, 9);
+        te_linear_with(k, parts, x, w, bias, ROWS, in, MAX_OUT, 9, MAX_OUT);
         te_linear(scalar, x, w, bias, ROWS, in, MAX_OUT);
         CHECK(memcmp(whole, parts, sizeof whole) == 0);
         for (size_t r = 0; r < ROWS; r++) {
@@ -269,6 +269,9 @@ static void check_kernel_set(const te_kernels *k) {
         }
     }
 }
+
+/* Scratch for te_linear_q8_with, enough for the rows used here. */
+static float q8_scratch[65536];
 
 /* Int8 matrix multiply: SIMD matches scalar within rounding, and splits do not change outputs. */
 static void check_q8(const te_kernels *k) {
@@ -284,7 +287,7 @@ static void check_q8(const te_kernels *k) {
     for (size_t o = 0; o < OUT; o++) {
         bias[o] = uniform();
     }
-    /* Groups of 4 use the scalar code in every kernel set; 8, 16 and 48 the SIMD code. */
+    CHECK(te_q8_scratch_floats(48) <= sizeof q8_scratch / sizeof q8_scratch[0]);
     const size_t group_sizes[] = {4, 8, 16, 48};
     for (size_t g = 0; g < sizeof group_sizes / sizeof group_sizes[0]; g++) {
         const size_t group = group_sizes[g];
@@ -292,11 +295,12 @@ static void check_q8(const te_kernels *k) {
             scales[i] = 0.01f * (uniform() + 1.0f);
         }
         float whole[ROWS * OUT], parts[ROWS * OUT], scalar[ROWS * OUT];
-        k->linear_q8_columns(whole, x, w, scales, group, bias, ROWS, IN, OUT, 0, OUT);
-        k->linear_q8_columns(parts, x, w, scales, group, bias, ROWS, IN, OUT, 0, 2);
-        k->linear_q8_columns(parts, x, w, scales, group, bias, ROWS, IN, OUT, 2, 3);
-        k->linear_q8_columns(parts, x, w, scales, group, bias, ROWS, IN, OUT, 3, OUT);
-        te_linear_q8_columns(scalar, x, w, scales, group, bias, ROWS, IN, OUT, 0, OUT);
+        te_linear_q8_with(k, whole, x, w, scales, group, bias, ROWS, IN, OUT, 0, OUT, q8_scratch);
+        te_linear_q8_with(k, parts, x, w, scales, group, bias, ROWS, IN, OUT, 0, 2, q8_scratch);
+        te_linear_q8_with(k, parts, x, w, scales, group, bias, ROWS, IN, OUT, 2, 3, q8_scratch);
+        te_linear_q8_with(k, parts, x, w, scales, group, bias, ROWS, IN, OUT, 3, OUT, q8_scratch);
+        te_linear_q8_with(&te_kernels_scalar, scalar, x, w, scales, group, bias, ROWS, IN, OUT, 0,
+                          OUT, q8_scratch);
         CHECK(memcmp(whole, parts, sizeof whole) == 0);
         for (size_t i = 0; i < ROWS * OUT; i++) {
             CHECK_NEAR(whole[i], scalar[i], 1e-5);
@@ -310,7 +314,7 @@ static void check_q8(const te_kernels *k) {
     const float s2[] = {0.5f, 0.25f};
     const float b2[] = {1.0f};
     float y2 = 0.0f;
-    k->linear_q8_columns(&y2, x2, w2, s2, 2, b2, 1, 4, 1, 0, 1);
+    te_linear_q8_with(k, &y2, x2, w2, s2, 2, b2, 1, 4, 1, 0, 1, q8_scratch);
     CHECK_NEAR(y2, -0.75, 0.0);
 }
 
@@ -329,15 +333,42 @@ static void check_blocks(const te_kernels *k) {
     for (size_t i = 0; i < OUT * IN; i++) {
         w[i] = uniform();
     }
-    k->linear_columns(y, x, w, NULL, 2, IN, OUT, 0, OUT);
-    k->linear_columns(parts, x, w, NULL, 2, IN, OUT, 0, 5);
-    k->linear_columns(parts, x, w, NULL, 2, IN, OUT, 5, OUT);
+    te_linear_with(k, y, x, w, NULL, 2, IN, OUT, 0, OUT);
+    te_linear_with(k, parts, x, w, NULL, 2, IN, OUT, 0, 5);
+    te_linear_with(k, parts, x, w, NULL, 2, IN, OUT, 5, OUT);
     CHECK(memcmp(y, parts, sizeof y) == 0);
     for (size_t r = 0; r < 2; r++) {
         for (size_t o = 0; o < OUT; o++) {
             CHECK(y[r * OUT + o] == k->dot(x + r * IN, w + o * IN, IN));
         }
     }
+}
+
+/*
+ * Int8 weights give exactly what their float values give, also across output
+ * blocks: te_linear_q8_with converts a block, then runs the float kernels.
+ */
+static void check_q8_blocks(const te_kernels *k) {
+    enum { IN = 40000, OUT = 11, GROUP = 64 };
+    static float x[2 * IN], dequantized[OUT * IN], scales[OUT * (IN / GROUP)];
+    static float y_q8[2 * OUT], y_f32[2 * OUT];
+    static int8_t w[OUT * IN];
+    static float scratch[4 * IN];
+    CHECK(te_q8_scratch_floats(IN) <= sizeof scratch / sizeof scratch[0]);
+    for (size_t i = 0; i < 2 * IN; i++) {
+        x[i] = uniform();
+    }
+    for (size_t i = 0; i < OUT * (IN / GROUP); i++) {
+        scales[i] = 0.01f * (uniform() + 1.5f);
+    }
+    for (size_t i = 0; i < OUT * IN; i++) {
+        w[i] = (int8_t)(uniform() * 127.0f);
+        dequantized[i] = (float)w[i] * scales[i / GROUP];
+    }
+    te_linear_q8_with(k, y_q8, x, w, scales, GROUP, NULL, 2, IN, OUT, 0, 5, scratch);
+    te_linear_q8_with(k, y_q8, x, w, scales, GROUP, NULL, 2, IN, OUT, 5, OUT, scratch);
+    te_linear_with(k, y_f32, x, dequantized, NULL, 2, IN, OUT, 0, OUT);
+    CHECK(memcmp(y_q8, y_f32, sizeof y_q8) == 0);
 }
 
 static void test_simd(void) {
@@ -356,6 +387,8 @@ static void test_simd(void) {
     check_q8(&te_kernels_scalar);
     check_blocks(&te_kernels_scalar);
     check_blocks(te_kernels_select());
+    check_q8_blocks(&te_kernels_scalar);
+    check_q8_blocks(te_kernels_select());
 #if defined(TE_KERNELS_AVX2)
     if (te_cpu_has_avx2()) {
         check_q8(&te_kernels_avx2);

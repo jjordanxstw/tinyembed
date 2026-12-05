@@ -100,11 +100,13 @@ multilingual-e5-small the file shrinks from 453 MiB to 124.7 MiB, most of it
 the vocabulary's embedding matrix.
 
 Only the weights are quantized: activations stay float32. A linear layer
-converts eight int8 weights at a time to floats, multiplies them by the
-input, sums each group and adds the group's sum times its scale. A word
-embedding is converted back to floats when it is looked up. The AVX2 and
-NEON kernels follow the same rule of one fixed summation order per output as
-the float ones, so thread counts and batching still do not change results.
+converts one block of weight rows at a time (the same cache-sized blocks as
+the float multiply) to floats, `q * scale`, in scratch memory that each
+thread of the context owns, and then runs the float kernels over every input
+row. The conversion is paid once per block rather than once per row, and
+the result is exactly what the float values of the weights would give, so
+thread counts and batching still do not change results. A word embedding is
+converted back to floats when it is looked up.
 
 Accuracy against the float32 PyTorch model, on the texts of
 `tests/data/forward_reference.txt`:
@@ -123,8 +125,9 @@ a lowest cosine similarity of 0.9992, groups of 128 of 0.99984, of 64 of
 0.99988 and of 32 of 0.99990. Groups of 64 cost 6% more space than per-row
 scales and are as accurate as smaller groups to within 2e-5.
 
-int8 weights mostly save memory and bandwidth. With float activations the
-arithmetic is the same as for float32 weights plus a conversion, so batches
-of many tokens are not faster; single short texts, which read every weight
-for a few tokens, gain the most. [benchmarks.md](benchmarks.md) has
-measurements.
+int8 weights save memory: a quarter of the file and of the weights that
+are read. With float activations the arithmetic is the same as for float32
+weights plus the conversion, so they run at about the same speed as float32
+weights, not faster. A first version converted weights inside the dot
+products, for every row, and was a third slower;
+[benchmarks.md](benchmarks.md) has measurements.

@@ -79,6 +79,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Matrix multiplies work on cache-sized blocks of outputs, and the AVX2 and
   NEON kernels on tiles of two rows by four outputs, so that large batches
   are no longer limited by reading the weights once per token.
+- int8 weights are converted to floats one cache-sized block at a time and
+  multiplied with the float kernels, so the int8 model runs as fast as the
+  float one instead of a third slower.
 - `exp` and GELU no longer call the C library's `expf` and `erff`, which are
   slow on some platforms (MinGW): `te_exp` uses range reduction and the
   Cephes polynomial, GELU a Chebyshev approximation of `erfc`. Decision
