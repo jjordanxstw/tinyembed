@@ -100,6 +100,10 @@ tinyembed_set_warnings(tinyembed)
 if(TINYEMBED_BUILD_CLI)
     add_executable(tinyembed-cli apps/cli/main.c)
     target_link_libraries(tinyembed-cli PRIVATE tinyembed::tinyembed)
+    if(WIN32)
+        # CommandLineToArgvW, to read the command line as UTF-8.
+        target_link_libraries(tinyembed-cli PRIVATE shell32)
+    endif()
     tinyembed_set_warnings(tinyembed-cli)
 endif()
 

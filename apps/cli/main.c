@@ -4,6 +4,15 @@
 
 #include "tinyembed/tinyembed.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <shellapi.h>
+#endif
+
 #define PROGRAM "tinyembed-cli"
 
 /* Exit codes. */
@@ -243,7 +252,7 @@ static int cmd_embed(int argc, char **argv) {
     return status == TE_OK ? EXIT_OK : EXIT_FAILED;
 }
 
-int main(int argc, char **argv) {
+static int run(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "embed") == 0) {
         return cmd_embed(argc - 2, argv + 2);
     }
@@ -266,3 +275,60 @@ int main(int argc, char **argv) {
     print_usage(stderr);
     return EXIT_USAGE;
 }
+
+#ifdef _WIN32
+/*
+ * The narrow argv of a Windows program is in the ANSI code page, which
+ * cannot represent most non-ASCII text (Thai, for example). Rebuilds it as
+ * UTF-8 from the wide command line. Returns NULL on failure.
+ */
+static char **utf8_arguments(int *argc) {
+    int n = 0;
+    wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (wide == NULL) {
+        return NULL;
+    }
+    char **args = calloc((size_t)n + 1, sizeof *args);
+    for (int i = 0; args != NULL && i < n; i++) {
+        int size = WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, NULL, 0, NULL, NULL);
+        args[i] = size > 0 ? malloc((size_t)size) : NULL;
+        if (args[i] == NULL ||
+            WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, args[i], size, NULL, NULL) != size) {
+            for (int j = 0; j <= i; j++) {
+                free(args[j]);
+            }
+            free(args);
+            args = NULL;
+        }
+    }
+    LocalFree(wide);
+    *argc = n;
+    return args;
+}
+
+int main(void) {
+    int argc = 0;
+    char **argv = utf8_arguments(&argc);
+    if (argv == NULL) {
+        fprintf(stderr, PROGRAM ": cannot read the command line\n");
+        return EXIT_FAILED;
+    }
+    /* Show UTF-8 output correctly in a console; pipes and files get the bytes unchanged. */
+    UINT console_code_page = GetConsoleOutputCP();
+    SetConsoleOutputCP(CP_UTF8);
+    int result = run(argc, argv);
+    fflush(stdout);
+    if (console_code_page != 0) {
+        SetConsoleOutputCP(console_code_page);
+    }
+    for (int i = 0; i < argc; i++) {
+        free(argv[i]);
+    }
+    free(argv);
+    return result;
+}
+#else
+int main(int argc, char **argv) {
+    return run(argc, argv);
+}
+#endif
