@@ -103,6 +103,51 @@ static void test_gelu(void) {
     check_values(x, want, COUNT(want), TOL);
 }
 
+/* te_exp against exp in double precision, over the whole range it supports. */
+static void test_exp(void) {
+    double worst = 0.0;
+    for (int i = -87 * 4096; i <= 88 * 4096; i++) {
+        const float x = (float)i / 4096.0f;
+        const double want = exp((double)x);
+        const double error = fabs((double)te_exp(x) - want) / want;
+        worst = error > worst ? error : worst;
+    }
+    printf("te_exp: largest relative error %.2e\n", worst);
+    CHECK(worst < 3e-7);
+    CHECK(te_exp(0.0f) == 1.0f);
+    CHECK(te_exp(-100.0f) == 0.0f);
+    CHECK(te_exp(-1000.0f) == 0.0f);
+}
+
+/*
+ * GELU against x * erfc(-x / sqrt(2)) / 2 in double precision. For x > 0
+ * and x < -4 the error is checked relative to |x|, a few units in its last
+ * place. For -4 <= x < 0 it is checked relative to the result, which there
+ * keeps most of its digits; further down the result is below 1e-4 |x| and
+ * the rounding of the argument of exp limits its relative accuracy.
+ */
+static void test_gelu_accuracy(void) {
+    double worst_of_x = 0.0;
+    double worst_relative = 0.0;
+    for (int i = -12 * 4096; i <= 12 * 4096; i++) {
+        float x = (float)i / 4096.0f;
+        const double want = (double)x * 0.5 * erfc(-(double)x / sqrt(2.0));
+        float got = x;
+        te_gelu(&got, 1);
+        const double error = fabs((double)got - want);
+        if (x < 0.0f && x >= -4.0f) {
+            worst_relative =
+                error / fabs(want) > worst_relative ? error / fabs(want) : worst_relative;
+        } else if (x != 0.0f) {
+            worst_of_x = error / fabs(x) > worst_of_x ? error / fabs(x) : worst_of_x;
+        }
+    }
+    printf("te_gelu: largest error %.2e of |x|, %.2e relative for -4 <= x < 0\n", worst_of_x,
+           worst_relative);
+    CHECK(worst_of_x < 3e-7);
+    CHECK(worst_relative < 2e-6);
+}
+
 static void test_softmax(void) {
     /* exp(-2), exp(-1) and 1, divided by their sum 1.5032147244. */
     float x[] = {1.0f, 2.0f, 3.0f};
@@ -335,6 +380,8 @@ int main(int argc, char **argv) {
     test_axpy_and_add();
     test_layer_norm();
     test_gelu();
+    test_exp();
+    test_gelu_accuracy();
     test_softmax();
     test_l2_normalize();
     return TEST_EXIT_CODE();
