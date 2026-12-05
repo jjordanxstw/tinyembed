@@ -79,6 +79,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Matrix multiplies work on cache-sized blocks of outputs, and the AVX2 and
   NEON kernels on tiles of two rows by four outputs, so that large batches
   are no longer limited by reading the weights once per token.
+- `exp` and GELU no longer call the C library's `expf` and `erff`, which are
+  slow on some platforms (MinGW): `te_exp` uses range reduction and the
+  Cephes polynomial, GELU a Chebyshev approximation of `erfc`. Decision
+  record 0012.
 - int8 weights: format version 2 stores the word embeddings and encoder
   matrices as int8 with one float32 scale per group of columns, written by
   `export_model.py --quantize int8 [--group-size N]` (124.7 MiB instead of
