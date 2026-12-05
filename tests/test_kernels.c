@@ -344,6 +344,33 @@ static void check_blocks(const te_kernels *k) {
     }
 }
 
+/*
+ * Int8 weights give exactly what their float values give, also across output
+ * blocks: te_linear_q8_with converts a block, then runs the float kernels.
+ */
+static void check_q8_blocks(const te_kernels *k) {
+    enum { IN = 40000, OUT = 11, GROUP = 64 };
+    static float x[2 * IN], dequantized[OUT * IN], scales[OUT * (IN / GROUP)];
+    static float y_q8[2 * OUT], y_f32[2 * OUT];
+    static int8_t w[OUT * IN];
+    static float scratch[4 * IN];
+    CHECK(te_q8_scratch_floats(IN) <= sizeof scratch / sizeof scratch[0]);
+    for (size_t i = 0; i < 2 * IN; i++) {
+        x[i] = uniform();
+    }
+    for (size_t i = 0; i < OUT * (IN / GROUP); i++) {
+        scales[i] = 0.01f * (uniform() + 1.5f);
+    }
+    for (size_t i = 0; i < OUT * IN; i++) {
+        w[i] = (int8_t)(uniform() * 127.0f);
+        dequantized[i] = (float)w[i] * scales[i / GROUP];
+    }
+    te_linear_q8_with(k, y_q8, x, w, scales, GROUP, NULL, 2, IN, OUT, 0, 5, scratch);
+    te_linear_q8_with(k, y_q8, x, w, scales, GROUP, NULL, 2, IN, OUT, 5, OUT, scratch);
+    te_linear_with(k, y_f32, x, dequantized, NULL, 2, IN, OUT, 0, OUT);
+    CHECK(memcmp(y_q8, y_f32, sizeof y_q8) == 0);
+}
+
 static void test_simd(void) {
     int tested = 0;
 #if defined(TE_KERNELS_AVX2)
@@ -360,6 +387,8 @@ static void test_simd(void) {
     check_q8(&te_kernels_scalar);
     check_blocks(&te_kernels_scalar);
     check_blocks(te_kernels_select());
+    check_q8_blocks(&te_kernels_scalar);
+    check_q8_blocks(te_kernels_select());
 #if defined(TE_KERNELS_AVX2)
     if (te_cpu_has_avx2()) {
         check_q8(&te_kernels_avx2);
