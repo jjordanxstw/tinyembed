@@ -59,3 +59,44 @@ the AVX2 kernels are as close to PyTorch as the scalar ones (largest
 difference 1.5e-6 on hidden states and 1.4e-7 on embeddings, against 1.6e-6
 and 1.7e-7). The scalar kernels remain the reference: CTest runs the forward
 tests a second time with `TINYEMBED_SIMD=0`.
+
+## int8 weights
+
+`tools/export_model.py --quantize int8` stores the word embeddings and the
+six matrices of every encoder block as int8, with one float32 scale per group
+of 64 columns (`--group-size` changes it), in a format version 2 file
+([weight-format.md](weight-format.md#quantized-weights),
+[ADR 0011](adr/0011-int8-weights-with-group-scales.md)). Biases, layer norms
+and the position and token type embeddings stay float32. For
+multilingual-e5-small the file shrinks from 453 MiB to 124.7 MiB, most of it
+the vocabulary's embedding matrix.
+
+Only the weights are quantized: activations stay float32. A linear layer
+converts eight int8 weights at a time to floats, multiplies them by the
+input, sums each group and adds the group's sum times its scale. A word
+embedding is converted back to floats when it is looked up. The AVX2 and
+NEON kernels follow the same rule of one fixed summation order per output as
+the float ones, so thread counts and batching still do not change results.
+
+Accuracy against the float32 PyTorch model, on the texts of
+`tests/data/forward_reference.txt`:
+
+| Check | float32 | int8, groups of 64 | Tolerance for int8 |
+|---|---:|---:|---:|
+| Hidden-state values, any layer (largest difference) | 1.5e-6 | 2.0e-2 | 0.1 |
+| Token norms (largest relative difference) | 5.3e-7 | 6.3e-3 | 0.03 |
+| Embedding values (largest difference) | 1.7e-7 | 4.1e-3 | 0.02 |
+| Cosine similarity of embeddings (lowest) | 1 - 7e-13 | 0.99988 | 0.999 |
+
+The int8 numbers come from the C forward pass on the exported file
+(`forward_model_int8` in CTest). Before choosing the group size, the same
+quantization was simulated in PyTorch on twelve texts: one scale per row gave
+a lowest cosine similarity of 0.9992, groups of 128 of 0.99984, of 64 of
+0.99988 and of 32 of 0.99990. Groups of 64 cost 6% more space than per-row
+scales and are as accurate as smaller groups to within 2e-5.
+
+int8 weights mostly save memory and bandwidth. With float activations the
+arithmetic is the same as for float32 weights plus a conversion, so batches
+of many tokens are not faster; single short texts, which read every weight
+for a few tokens, gain the most. [benchmarks.md](benchmarks.md) has
+measurements.

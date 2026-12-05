@@ -36,7 +36,7 @@ proposed ADRs in [adr/](adr/).
 | Encoder | Contexts and their arena, embedding lookup, self-attention and feed-forward blocks, packed batches ([forward-pass.md](forward-pass.md)) | `src/encoder.c` |
 | Pooling | Mean pooling over each text's tokens, then L2 normalization | `src/encoder.c` |
 | Thread pool | Runs each step of the forward pass as a parallel loop over threads of the portability layer ([performance.md](performance.md)) | `src/thread_pool.c` |
-| Quantization *(planned)* | int8 weights with per-row scales | |
+| Quantization | int8 matrix weights with one scale per group of columns, multiplied by float activations ([performance.md](performance.md)) | `src/kernels*.c`, `tools/export_model.py` |
 
 Offline tools, written in Python and never used at runtime, live in
 `tools/`. The exporter (`tools/export_model.py`) converts a Hugging Face
@@ -93,7 +93,7 @@ real model are skipped without it and required in CI
 | Token IDs | Exact match |
 | Per-layer hidden states (fp32) | Absolute difference below 5e-5 (measured: 1.6e-6) |
 | Final embeddings (fp32) | Cosine similarity above 0.999999, values within 5e-6 |
-| Final embeddings (int8) *(planned)* | Cosine similarity above 0.99 |
+| Final embeddings (int8 weights) | Cosine similarity above 0.999 (measured: 0.99988) |
 
 ## Benchmarks *(planned)*
 

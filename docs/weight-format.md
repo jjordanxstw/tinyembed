@@ -1,4 +1,4 @@
-# The .temb weight format, version 1
+# The .temb weight format, versions 1 and 2
 
 A `.temb` file holds everything tinyembed needs to run one model: the
 hyperparameters, the weights and the tokenizer vocabulary. It is designed to
@@ -43,7 +43,7 @@ tensors in table order, but readers must not rely on either.
 | Offset | Type | Field | Meaning |
 |---:|---|---|---|
 | 0 | `u8[4]` | `magic` | `TEMB` (`54 45 4D 42`) |
-| 4 | `u32` | `version` | Format version, `1` |
+| 4 | `u32` | `version` | Format version, `1` or `2` (see [Versions](#versions)) |
 | 8 | `u64` | `file_size` | Size of the whole file in bytes |
 | 16 | `u64` | `tensor_table_offset` | Offset of the tensor table, at least 128 |
 | 24 | `u32` | `tensor_count` | Number of tensor table entries, at least 1 |
@@ -118,12 +118,20 @@ Names use only `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`, are 1 to 63 bytes long
 and are unique. Every dimension is at least 1 and `size` equals the product
 of the dimensions times the element size, so there are no empty tensors.
 
+## Versions
+
+Version 2 adds int8 matrix weights ([Quantized weights](#quantized-weights));
+everything else is the same as in version 1. The version in a file is the
+lowest one that can read it: the exporter writes version 1 unless the file
+holds int8 weights. A reader that only knows version 1 rejects a version 2
+file as an unsupported version instead of misreading it.
+
 ## Validation
 
 The loader checks, before it uses any of the data:
 
 1. The file is at least 128 bytes and starts with the magic.
-2. The version is 1.
+2. The version is 1 or 2.
 3. `file_size` equals the actual size: smaller files are truncated, larger
    ones have unexpected trailing data.
 4. The tensor table starts after the header and ends inside the file.
@@ -134,7 +142,8 @@ The loader checks, before it uses any of the data:
    and it starts after the tensor table.
 7. No two tensors overlap and no two have the same name.
 8. Every tensor the architecture needs is present with the right dtype and
-   shape. Extra tensors are allowed and ignored.
+   shape. Extra tensors are allowed and ignored. Int8 weights need version 2
+   and a valid scale tensor.
 9. The tokenizer data is consistent (see below).
 
 The file must not change while it is loaded: the model reads it through the
@@ -142,12 +151,13 @@ memory map.
 
 ## Tensors for `arch` = 1 (BERT)
 
-Names follow the Hugging Face `BertModel` checkpoint. All are `f32`. `H` is
-`hidden_size` and `I` is `intermediate_size`.
+Names follow the Hugging Face `BertModel` checkpoint. All are `f32`, except
+that in a version 2 file the matrices marked *q* may be int8 (see below). `H`
+is `hidden_size` and `I` is `intermediate_size`.
 
 | Name | Shape |
 |---|---|
-| `embeddings.word_embeddings.weight` | `vocab_size x H` |
+| `embeddings.word_embeddings.weight` *q* | `vocab_size x H` |
 | `embeddings.position_embeddings.weight` | `max_positions x H` |
 | `embeddings.token_type_embeddings.weight` | `type_vocab_size x H` |
 | `embeddings.LayerNorm.weight`, `.bias` | `H` |
@@ -157,18 +167,36 @@ For each layer `L` from 0 to `n_layers - 1`, with the prefix
 
 | Name | Shape |
 |---|---|
-| `attention.self.query.weight`, `key.weight`, `value.weight` | `H x H` |
+| `attention.self.query.weight`, `key.weight`, `value.weight` *q* | `H x H` |
 | `attention.self.query.bias`, `key.bias`, `value.bias` | `H` |
-| `attention.output.dense.weight` | `H x H` |
+| `attention.output.dense.weight` *q* | `H x H` |
 | `attention.output.dense.bias` | `H` |
 | `attention.output.LayerNorm.weight`, `.bias` | `H` |
-| `intermediate.dense.weight` | `I x H` |
+| `intermediate.dense.weight` *q* | `I x H` |
 | `intermediate.dense.bias` | `I` |
-| `output.dense.weight` | `H x I` |
+| `output.dense.weight` *q* | `H x I` |
 | `output.dense.bias` | `H` |
 | `output.LayerNorm.weight`, `.bias` | `H` |
 
 The pooler (`pooler.dense.*`) is not used by mean pooling and is not exported.
+
+### Quantized weights
+
+In a version 2 file, a matrix marked *q* above, with shape `rows x cols`, may
+be stored as `i8` with the same name and shape, together with an `f32` tensor
+named `<name>.scale` of shape `rows x groups`, where `groups` divides `cols`.
+With `G = cols / groups` columns per group, element `[r][c]` stands for
+
+```text
+w[r][c] = q[r][c] * scale[r][c / G]
+```
+
+Every scale must be finite and not negative. The exporter
+(`export_model.py --quantize int8 --group-size G`, default `G = 64`) picks for
+each group `scale = max(|w|) / 127` and `q = round(w / scale)`, rounding ties
+to even, in float32 arithmetic, and writes the scale tensor right after its
+weight. Readers must not rely on the order. Accuracy and speed are discussed
+in [performance.md](performance.md).
 
 ## Tokenizer tensors
 
