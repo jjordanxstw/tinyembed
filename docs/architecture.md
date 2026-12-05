@@ -32,7 +32,7 @@ proposed ADRs in [adr/](adr/).
 | Loader | Memory-maps the weight file and validates its header, tensor table, alignment and vocabulary | `src/model.c` |
 | Portability layer | Read-only file mapping over POSIX `mmap` and Win32 `MapViewOfFile`, and threads, mutexes and condition variables over pthreads and Win32; the only code that calls OS APIs | `src/platform*.c` |
 | Tokenizer | SentencePiece unigram tokenization that matches the Hugging Face tokenizer ([tokenizer.md](tokenizer.md)) | `src/tokenizer.c`, `src/unicode_data.c` |
-| Kernels | Matrix multiply with transposed weights, layer norm, exact GELU, softmax, L2 normalization; scalar fp32 for now, SIMD in Phase 4 | `src/kernels.c` |
+| Kernels | Matrix multiply with transposed weights, layer norm, exact GELU, softmax, L2 normalization; scalar reference plus AVX2/FMA and NEON versions of the hot loops, chosen at run time | `src/kernels*.c` |
 | Encoder | Contexts and their arena, embedding lookup, self-attention and feed-forward blocks, packed batches ([forward-pass.md](forward-pass.md)) | `src/encoder.c` |
 | Pooling | Mean pooling over each text's tokens, then L2 normalization | `src/encoder.c` |
 | Thread pool | Runs each step of the forward pass as a parallel loop over threads of the portability layer ([performance.md](performance.md)) | `src/thread_pool.c` |

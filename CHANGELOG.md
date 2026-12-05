@@ -72,6 +72,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CLI; `TE_ERR_THREAD`; `docs/performance.md` and decision record 0009.
 - `TINYEMBED_SANITIZE_THREAD` CMake option, `tsan` preset and a CI job that
   runs the tests with ThreadSanitizer.
+- AVX2/FMA kernels on x86-64, chosen at run time from CPUID, and NEON kernels
+  on ARM64, for the dot products of the forward pass; `te_context_kernels`
+  reports the choice, `TINYEMBED_SIMD=0` forces the scalar reference, and the
+  `TINYEMBED_SIMD` CMake option leaves them out. Decision record 0010.
 
 ### Fixed
 
