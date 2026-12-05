@@ -1,5 +1,6 @@
 #include "fixture.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,7 +30,10 @@
 #define FX_UNPOISON(p, n) ((void)(p), (void)(n))
 #endif
 
-enum { DTYPE_F32 = 0, DTYPE_I32 = 2, DTYPE_U8 = 4 };
+enum { DTYPE_F32 = 0, DTYPE_I32 = 2, DTYPE_I8 = 3, DTYPE_U8 = 4 };
+
+/* What a tensor holds: plain data, the int8 values of a weight, or that weight's scales. */
+enum { SPEC_PLAIN, SPEC_Q8, SPEC_SCALE };
 enum { PIECE_NORMAL = 1, PIECE_UNKNOWN = 2, PIECE_CONTROL = 3 };
 
 #define FX_MAX_TENSORS 64
@@ -39,6 +43,9 @@ typedef struct tensor_spec {
     uint32_t dtype;
     uint32_t n_dims;
     uint32_t shape[2];
+    size_t source; /* index in the unquantized order, for the weight values */
+    int kind;      /* SPEC_* */
+    uint32_t cols; /* columns of the quantized weight (SPEC_Q8 and SPEC_SCALE) */
 } tensor_spec;
 
 const char *const fixture_pieces[FX_N_TOKENS] = {
@@ -175,7 +182,54 @@ static size_t add(tensor_spec *specs, size_t n, const char *name, uint32_t dtype
     s->n_dims = cols == 0 ? 1u : 2u;
     s->shape[0] = rows;
     s->shape[1] = cols;
+    s->source = n;
+    s->kind = SPEC_PLAIN;
     return n + 1;
+}
+
+/* Whether the exporter would quantize this tensor: the word embeddings and encoder matrices. */
+static int is_quantizable(const tensor_spec *s) {
+    return s->n_dims == 2 && s->dtype == DTYPE_F32 &&
+           (strcmp(s->name, "embeddings.word_embeddings.weight") == 0 ||
+            strncmp(s->name, "encoder.layer.", 14) == 0);
+}
+
+/* Replaces each quantizable tensor by its int8 values and its scales. Returns the count. */
+static size_t quantize_specs(const tensor_spec *in, size_t n, tensor_spec *out,
+                             uint32_t group_size) {
+    size_t count = 0;
+    for (size_t i = 0; i < n; i++) {
+        out[count] = in[i];
+        if (!is_quantizable(&in[i])) {
+            count++;
+            continue;
+        }
+        out[count].dtype = DTYPE_I8;
+        out[count].kind = SPEC_Q8;
+        out[count].cols = in[i].shape[1];
+        count++;
+        out[count] = out[count - 1];
+        snprintf(out[count].name, sizeof out[count].name, "%.*s.scale", (int)(FX_NAME_SIZE - 8),
+                 in[i].name);
+        out[count].dtype = DTYPE_F32;
+        out[count].kind = SPEC_SCALE;
+        out[count].shape[1] = in[i].shape[1] / group_size;
+        count++;
+    }
+    return count;
+}
+
+float fixture_quantize(const float *values, size_t n, signed char *out) {
+    float max = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        max = fabsf(values[i]) > max ? fabsf(values[i]) : max;
+    }
+    float scale = max / 127.0f;
+    for (size_t i = 0; i < n; i++) {
+        float q = scale > 0.0f ? nearbyintf(values[i] / scale) : 0.0f;
+        out[i] = (signed char)(q > 127.0f ? 127.0f : q < -127.0f ? -127.0f : q);
+    }
+    return scale;
 }
 
 static uint32_t pieces_size(void) {
@@ -245,7 +299,7 @@ static size_t spec_bytes(const tensor_spec *s) {
     if (s->n_dims == 2) {
         count *= s->shape[1];
     }
-    return count * (s->dtype == DTYPE_U8 ? 1u : 4u);
+    return count * (s->dtype == DTYPE_U8 || s->dtype == DTYPE_I8 ? 1u : 4u);
 }
 
 static size_t align_up(size_t value) {
@@ -318,7 +372,29 @@ int fixture_copy(fixture *dst, const fixture *src, size_t size) {
     return 0;
 }
 
-static void write_data(unsigned char *out, size_t index, const tensor_spec *s) {
+/* Writes the int8 values or the scales of a quantized weight, group by group. */
+static void write_quantized(unsigned char *out, const tensor_spec *s,
+                            float (*value)(size_t, size_t), uint32_t group_size) {
+    float group[64];
+    signed char q[64];
+    for (uint32_t r = 0; r < s->shape[0]; r++) {
+        for (uint32_t g = 0; g < s->cols / group_size; g++) {
+            size_t first = (size_t)r * s->cols + (size_t)g * group_size;
+            for (uint32_t k = 0; k < group_size; k++) {
+                group[k] = value(s->source, first + k);
+            }
+            float scale = fixture_quantize(group, group_size, q);
+            if (s->kind == SPEC_Q8) {
+                memcpy(out + first, q, group_size);
+            } else {
+                fx_put_f32(out + 4 * ((size_t)r * (s->cols / group_size) + g), scale);
+            }
+        }
+    }
+}
+
+static void write_data(unsigned char *out, const tensor_spec *s, float (*value)(size_t, size_t),
+                       uint32_t group_size) {
     if (strcmp(s->name, "tokenizer.charsmap") == 0) {
         size_t size;
         const unsigned char *charsmap = fixture_charsmap(&size);
@@ -343,18 +419,33 @@ static void write_data(unsigned char *out, size_t index, const tensor_spec *s) {
         }
     } else if (strcmp(s->name, "tokenizer.types") == 0) {
         memcpy(out, piece_types, FX_N_TOKENS);
+    } else if (s->kind != SPEC_PLAIN) {
+        write_quantized(out, s, value, group_size);
     } else {
         size_t count = spec_bytes(s) / 4;
         for (size_t i = 0; i < count; i++) {
-            fx_put_f32(out + 4 * i, fixture_f32_value(index, i));
+            fx_put_f32(out + 4 * i, value(s->source, i));
         }
     }
 }
 
 int fixture_build(fixture *f) {
+    return fixture_build_with(f, NULL);
+}
+
+int fixture_build_with(fixture *f, const fixture_options *options) {
+    tensor_spec plain[FX_MAX_TENSORS];
     tensor_spec specs[FX_MAX_TENSORS];
     size_t offsets[FX_MAX_TENSORS];
-    size_t n = list_tensors(specs);
+    float (*value)(size_t, size_t) =
+        options != NULL && options->value != NULL ? options->value : fixture_f32_value;
+    uint32_t group_size = options != NULL ? options->group_size : 0;
+    size_t n = list_tensors(plain);
+    if (group_size != 0) {
+        n = quantize_specs(plain, n, specs, group_size);
+    } else {
+        memcpy(specs, plain, n * sizeof *specs);
+    }
 
     size_t pos = align_up(FX_HEADER_SIZE + n * FX_ENTRY_SIZE);
     size_t end = pos;
@@ -369,7 +460,7 @@ int fixture_build(fixture *f) {
 
     unsigned char *h = f->data;
     memcpy(h + FX_HDR_MAGIC, "TEMB", 4);
-    fx_put_u32(h + FX_HDR_VERSION, 1);
+    fx_put_u32(h + FX_HDR_VERSION, group_size != 0 ? 2 : 1);
     fx_put_u64(h + FX_HDR_FILE_SIZE, end);
     fx_put_u64(h + FX_HDR_TABLE_OFFSET, FX_HEADER_SIZE);
     fx_put_u32(h + FX_HDR_TENSOR_COUNT, (uint32_t)n);
@@ -404,7 +495,7 @@ int fixture_build(fixture *f) {
         fx_put_u32(e + FX_ENT_SHAPE + 4, specs[i].n_dims == 2 ? specs[i].shape[1] : 1);
         fx_put_u32(e + FX_ENT_SHAPE + 8, 1);
         fx_put_u32(e + FX_ENT_SHAPE + 12, 1);
-        write_data(f->data + offsets[i], i, &specs[i]);
+        write_data(f->data + offsets[i], &specs[i], value, group_size);
     }
     return 0;
 }

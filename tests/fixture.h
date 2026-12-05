@@ -76,6 +76,33 @@ typedef struct fixture {
 /* Builds the valid fixture model. Returns 0 on success, -1 if out of memory. */
 int fixture_build(fixture *f);
 
+/* How fixture_build_with fills the weights. */
+typedef struct fixture_options {
+    /*
+     * Value of element `element` of f32 weight number `index` in the
+     * unquantized tensor order (see fixture_tensor_name); NULL means
+     * fixture_f32_value.
+     */
+    float (*value)(size_t index, size_t element);
+    /*
+     * 0 stores every weight as f32 (format version 1). Otherwise the word
+     * embeddings and the encoder matrices are int8, each followed by an f32
+     * "<name>.scale" tensor with one scale per `group_size` columns, as the
+     * exporter writes them (format version 2). Must divide FX_HIDDEN_SIZE and
+     * be at most 64.
+     */
+    uint32_t group_size;
+} fixture_options;
+
+/* Builds the fixture model with the given weights; NULL options give fixture_build's. */
+int fixture_build_with(fixture *f, const fixture_options *options);
+
+/*
+ * Quantizes `n` values to int8 with one scale, max(|v|) / 127, rounding to
+ * the nearest integer (ties to even), as tools/export_model.py does.
+ */
+float fixture_quantize(const float *values, size_t n, signed char *out);
+
 /*
  * Copies the first `size` bytes of `src` (at most src->size) into a new
  * buffer of exactly that size. When built with AddressSanitizer, reads past
