@@ -264,6 +264,16 @@ TINYEMBED_EXPORT te_status te_context_set_threads(te_context *ctx, size_t n_thre
 TINYEMBED_EXPORT size_t te_context_threads(const te_context *ctx);
 
 /*
+ * Returns the name of the matrix kernels that `ctx` uses, chosen for the CPU
+ * when the context was created: "avx2" (x86-64 with AVX2 and FMA), "neon"
+ * (ARM64) or "scalar". Setting the environment variable TINYEMBED_SIMD to 0
+ * before creating a context forces "scalar". SIMD kernels sum in a different
+ * order, so their results differ from the scalar ones by rounding (see
+ * docs/performance.md). Returns "" if `ctx` is NULL. The string is static.
+ */
+TINYEMBED_EXPORT const char *te_context_kernels(const te_context *ctx);
+
+/*
  * Computes the embedding of UTF-8 `text` (see docs/forward-pass.md):
  * tokenizes it like te_tokenize, keeps at most te_context_max_tokens IDs
  * (the first ones, with the end-of-sequence token last, as Hugging Face
