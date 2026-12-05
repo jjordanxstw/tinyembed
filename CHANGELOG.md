@@ -70,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `te_context_threads` choose how many threads run the forward pass (0: one
   per CPU), with identical results for any count; `embed --threads N` in the
   CLI; `TE_ERR_THREAD`; `docs/performance.md` and decision record 0009.
+- `TINYEMBED_SANITIZE_THREAD` CMake option, `tsan` preset and a CI job that
+  runs the tests with ThreadSanitizer.
 
 ### Fixed
 

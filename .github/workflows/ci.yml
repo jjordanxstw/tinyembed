@@ -93,6 +93,24 @@ jobs:
       - name: Test
         run: ctest --preset asan
 
+  thread-sanitizer:
+    name: ThreadSanitizer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # ThreadSanitizer cannot map its shadow memory with the address randomization of
+      # recent Ubuntu kernels.
+      - name: Reduce address randomization
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      - name: Configure
+        run: cmake --preset tsan -DCMAKE_C_COMPILER=clang
+      - name: Build
+        run: cmake --build --preset tsan
+      - name: Test
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+        run: ctest --preset tsan
+
   model:
     name: Real model tests (ASan and UBSan)
     runs-on: ubuntu-latest

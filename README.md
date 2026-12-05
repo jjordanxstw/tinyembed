@@ -122,6 +122,7 @@ per-configuration folder, for example `build/dev/bin/Debug/`.
 | `TINYEMBED_BUILD_CLI` | `ON` when top-level | Build `tinyembed-cli` |
 | `TINYEMBED_WARNINGS_AS_ERRORS` | `OFF` | Treat compiler warnings as errors |
 | `TINYEMBED_SANITIZE` | `OFF` | Build with AddressSanitizer and UBSan |
+| `TINYEMBED_SANITIZE_THREAD` | `OFF` | Build with ThreadSanitizer (preset `tsan`) |
 | `BUILD_SHARED_LIBS` | `OFF` | Build a shared library instead of a static one |
 | `TINYEMBED_TEST_MODEL` | `models/multilingual-e5-small.temb` | Exported model for the tests that need real weights |
 | `TINYEMBED_REQUIRE_TEST_MODEL` | `OFF` | Fail, instead of skip, those tests when the model is missing |
