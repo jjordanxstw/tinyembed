@@ -100,12 +100,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `make_fixture --quantize`, the `TINYEMBED_TEST_MODEL_INT8` CMake path, a CI
   step that exports and tests the int8 model, and decision record 0011.
 
+- `TINYEMBED_MAKE_VERSION`, `TINYEMBED_VERSION_NUMBER` and
+  `te_version_number()` for version checks at compile time and run time.
+- `docs/abi.md`, the API and ABI policy (decision record 0013), and a test
+  that a shared library exports exactly the declared functions and that every
+  global symbol of a static library starts with `te_`; a CI job builds a
+  shared library on Linux to run it.
+
 ### Fixed
 
 - `tinyembed-cli` on Windows reads its arguments as UTF-8, so Thai and other
   non-ASCII text and paths work.
 
 ### Changed
+
+- Before 1.0 the shared library's soname carries the minor version
+  (`libtinyembed.so.0.1`), since a minor release may break the ABI.
 
 - The Python tools need Python 3.11 or newer (transformers 5 requires it).
 - The `reference` dependency group of the Python tools includes PyTorch, from

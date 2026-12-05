@@ -177,7 +177,8 @@ docs/                Architecture, weight format, tokenizer and decision records
 tools/               Python exporter, generators and their tests (uv); not used at runtime
 ```
 
-See [docs/architecture.md](docs/architecture.md) for the design and
+See [docs/architecture.md](docs/architecture.md) for the design,
+[docs/abi.md](docs/abi.md) for what each release may change, and
 [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 
 ## License
