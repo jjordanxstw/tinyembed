@@ -17,7 +17,7 @@ pass.
 - **Weights only.** The word embeddings and the six matrices of each encoder
   block are stored as int8; biases, layer norms and the small position and
   token type embeddings stay float32, and activations stay float32. Kernels
-  convert int8 weights to floats as they go.
+  convert int8 weights to floats a block at a time.
 - **Symmetric groups.** Each group of `G` columns of a row has one float32
   scale, `max(|w|) / 127`, and stores `round(w / scale)` with ties to even.
   The default `G` is 64: in a PyTorch simulation on twelve texts the lowest
@@ -52,7 +52,8 @@ pass.
 
 - The exported file is 124.7 MiB. Embeddings differ from PyTorch's by up to
   4e-3 per value (cosine similarity at least 0.99988 on the test texts).
-- Speed improves only where weight bandwidth limits it; large batches are no
-  faster than with float32 weights (`docs/benchmarks.md`).
+- Speed is about the same as with float32 weights: the kernels convert one
+  cache-sized block of weights at a time to floats and reuse the float
+  multiply (`docs/benchmarks.md`).
 - Another weight type (int4, float16) can follow the same pattern: a dtype
   for the values, a scale tensor, and a format version that declares it.
