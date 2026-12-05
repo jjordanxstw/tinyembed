@@ -98,6 +98,47 @@ jobs:
           cc -std=c11 examples/cmake/similarity.c $(pkg-config --cflags --libs tinyembed) -o similarity-pc
           ./similarity-pc fixture.temb "hello world" "hello"
 
+  examples:
+    name: Examples (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Go and Python, Linux
+            os: ubuntu-latest
+          - name: Python, Windows
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build a shared tinyembed and the fixture model
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+          cmake --build build --config Release
+          make_fixture=$(find build -type f \( -name make_fixture -o -name make_fixture.exe \) | head -1)
+          "$make_fixture" fixture.temb
+      - name: Python (ctypes)
+        run: |
+          library=$(find build -type f \( -name 'libtinyembed.so.*' -o -name tinyembed.dll \) | head -1)
+          python examples/python/similarity.py "$library" fixture.temb "hello world" "hello" | tee python.txt
+          grep -q "8 dimensions" python.txt
+      - name: Go (cgo, static library found with pkg-config)
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S . -B static -DCMAKE_BUILD_TYPE=Release -DTINYEMBED_BUILD_TESTS=OFF
+          cmake --build static
+          cmake --install static --prefix "$PWD/install"
+          export PKG_CONFIG_PATH="$PWD/install/lib/pkgconfig"
+          cd examples/go
+          go version
+          test -z "$(gofmt -l .)"
+          go vet .
+          go run . ../../fixture.temb "hello world" "hello" | tee ../../go.txt
+          grep -q "8 dimensions" ../../go.txt
+
   tools:
     name: Python tools
     runs-on: ubuntu-latest
@@ -110,8 +151,8 @@ jobs:
           cache-dependency-glob: tools/uv.lock
       - name: Lint
         run: |
-          uv run --project tools --locked ruff check tools
-          uv run --project tools --locked ruff format --check tools
+          uv run --project tools --locked ruff check tools examples/python
+          uv run --project tools --locked ruff format --check tools examples/python
       - name: Build tinyembed-cli and the fixture writer
         run: |
           cmake --preset release

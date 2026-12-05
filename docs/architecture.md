@@ -71,6 +71,10 @@ embedding a model in a program.
   every global symbol of the library starts with `te_`.
 - **Stability:** [abi.md](abi.md) says what each release may change; the
   build checks the exported symbols against the header.
+- **Other languages:** the API uses only C types, opaque handles and
+  caller-owned buffers, so it binds directly with cgo and ctypes
+  (`examples/go`, `examples/python`); options are setter functions rather
+  than structs to fill in.
 
 ## Memory
 

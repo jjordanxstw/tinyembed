@@ -10,12 +10,11 @@ standard library. Everything between the model weights and the output
 vector is written from scratch, so every step can be inspected, tested and
 optimised.
 
-> **Status:** early development; Phases 1 to 4 are done. Models can be
-> exported to a `.temb` file (fp32, or int8 at a quarter of the size) and
-> loaded in C, text is tokenized exactly like the Hugging Face tokenizer, and
-> the forward pass produces embeddings that match PyTorch to within 2e-7 per
-> value, on several threads with AVX2 or NEON kernels. The API may still
-> change before Phase 5.
+> **Status:** Phases 1 to 5 are done: export (fp32 or int8), tokenizer,
+> forward pass matching PyTorch to within 2e-7 per embedding value, threads
+> and AVX2/NEON kernels, a CMake package, and examples in Go and Python. The
+> version is still 0.x, so a minor release may change the API
+> ([docs/abi.md](docs/abi.md)).
 
 ## Why
 
@@ -99,7 +98,7 @@ with `--json`.
       layer norm and mean pooling, matching PyTorch layer by layer
 - [x] **Phase 4 - Performance:** thread pool, SIMD kernels (AVX2, ARM NEON)
       and int8 quantization, with benchmarks against ONNX Runtime
-- [ ] **Phase 5 - Integration:** stable C API, CMake package, and examples
+- [x] **Phase 5 - Integration:** stable C API, CMake package, and examples
       that call tinyembed from Go (cgo) and Python (ctypes)
 
 ## Building
@@ -159,6 +158,27 @@ PKG_CONFIG_PATH=/opt/tinyembed/lib/pkgconfig cc my_program.c $(pkg-config --cfla
 
 Configure with `-DBUILD_SHARED_LIBS=ON` for a shared library; what each
 release may change in its interface is in [docs/abi.md](docs/abi.md).
+
+## Calling tinyembed from other languages
+
+The C API needs no wrapper code generator: [examples/go](examples/go) calls
+it with cgo, finding an installed tinyembed through pkg-config, and
+[examples/python](examples/python) with ctypes on a shared build. Both print
+the cosine similarity of every pair of texts:
+
+```bash
+# Go, with a static library installed in /opt/tinyembed
+cd examples/go
+PKG_CONFIG_PATH=/opt/tinyembed/lib/pkgconfig go run . ../../models/multilingual-e5-small.temb \
+    "query: วิธีเปลี่ยนรหัสผ่าน" "passage: To reset your password, open Settings."
+
+# Python, with a shared build (-DBUILD_SHARED_LIBS=ON)
+python examples/python/similarity.py build/lib/libtinyembed.so models/multilingual-e5-small.temb \
+    "query: how much protein should a woman eat" "passage: The CDC recommends 46 grams a day."
+```
+
+CI builds and runs both on every push (Go on Linux, Python on Linux and
+Windows) with the small test model.
 
 ## Exporting a model
 
