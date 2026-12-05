@@ -1,6 +1,21 @@
+/* getenv, which MSVC deprecates in favour of _dupenv_s. */
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+
 #include "kernels.h"
 
 #include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(TE_KERNELS_AVX2)
+#if defined(_MSC_VER)
+#include <intrin.h>
+#else
+#include <cpuid.h>
+#endif
+#endif
 
 /* 1 / sqrt(2), for GELU. */
 #define TE_SQRT1_2 0.70710678118654752440f
@@ -103,4 +118,60 @@ void te_l2_normalize(float *x, size_t n) {
     for (size_t i = 0; i < n; i++) {
         x[i] = (float)(x[i] / norm);
     }
+}
+
+const te_kernels te_kernels_scalar = {"scalar", te_dot, te_linear_columns, te_axpy};
+
+#if defined(TE_KERNELS_AVX2)
+int te_cpu_has_avx2(void) {
+    unsigned int leaf1_ecx;
+    unsigned int leaf7_ebx;
+    unsigned long long xcr0;
+#if defined(_MSC_VER)
+    int r[4];
+    __cpuid(r, 0);
+    if (r[0] < 7) {
+        return 0;
+    }
+    __cpuid(r, 1);
+    leaf1_ecx = (unsigned int)r[2];
+    __cpuidex(r, 7, 0);
+    leaf7_ebx = (unsigned int)r[1];
+#else
+    unsigned int a, b, c, d;
+    if (__get_cpuid_max(0, NULL) < 7) {
+        return 0;
+    }
+    __cpuid(1, a, b, c, d);
+    leaf1_ecx = c;
+    __cpuid_count(7, 0, a, b, c, d);
+    leaf7_ebx = b;
+#endif
+    const unsigned int fma = 1u << 12, osxsave = 1u << 27, avx = 1u << 28, avx2 = 1u << 5;
+    if ((leaf1_ecx & (fma | osxsave | avx)) != (fma | osxsave | avx) || !(leaf7_ebx & avx2)) {
+        return 0;
+    }
+    /* The operating system must save the AVX registers (XCR0 bits 1 and 2). */
+#if defined(_MSC_VER)
+    xcr0 = _xgetbv(0);
+#else
+    unsigned int lo, hi;
+    __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+    xcr0 = (unsigned long long)hi << 32 | lo;
+#endif
+    return (xcr0 & 6) == 6;
+}
+#endif
+
+const te_kernels *te_kernels_select(void) {
+    const te_kernels *best = &te_kernels_scalar;
+#if defined(TE_KERNELS_AVX2)
+    if (te_cpu_has_avx2()) {
+        best = &te_kernels_avx2;
+    }
+#elif defined(TE_KERNELS_NEON)
+    best = &te_kernels_neon;
+#endif
+    const char *setting = getenv("TINYEMBED_SIMD");
+    return setting != NULL && strcmp(setting, "0") == 0 ? &te_kernels_scalar : best;
 }

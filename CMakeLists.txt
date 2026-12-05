@@ -23,6 +23,7 @@ option(TINYEMBED_BUILD_CLI "Build the tinyembed-cli tool" ${PROJECT_IS_TOP_LEVEL
 option(TINYEMBED_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(TINYEMBED_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(TINYEMBED_SANITIZE_THREAD "Build with ThreadSanitizer" OFF)
+option(TINYEMBED_SIMD "Build SIMD kernels: AVX2 and FMA on x86-64, NEON on ARM64" ON)
 set(TINYEMBED_TEST_MODEL "${PROJECT_SOURCE_DIR}/models/multilingual-e5-small.temb" CACHE FILEPATH
     "Exported model for the tests that need real weights; they are skipped if it is missing")
 option(TINYEMBED_REQUIRE_TEST_MODEL "Fail, instead of skipping, tests whose model is missing" OFF)
@@ -70,7 +71,6 @@ set(TINYEMBED_SOURCES
     src/model.c
     src/tokenizer.c
     src/unicode_data.c
-    src/kernels.c
     src/encoder.c
     src/thread_pool.c)
 if(WIN32)
@@ -79,7 +79,29 @@ else()
     list(APPEND TINYEMBED_SOURCES src/platform_posix.c)
 endif()
 
-add_library(tinyembed ${TINYEMBED_SOURCES})
+# The kernels are an object library so that the kernel tests can compile them too: they are
+# internal, and a shared library does not export them. SIMD versions are chosen at run time.
+add_library(tinyembed_kernels OBJECT src/kernels.c)
+set_target_properties(tinyembed_kernels PROPERTIES
+    C_VISIBILITY_PRESET hidden
+    POSITION_INDEPENDENT_CODE "${BUILD_SHARED_LIBS}")
+tinyembed_set_warnings(tinyembed_kernels)
+if(TINYEMBED_SIMD AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+        target_sources(tinyembed_kernels PRIVATE src/kernels_avx2.c)
+        target_compile_definitions(tinyembed_kernels PUBLIC TE_HAVE_AVX2)
+        if(MSVC)
+            set_source_files_properties(src/kernels_avx2.c PROPERTIES COMPILE_OPTIONS /arch:AVX2)
+        else()
+            set_source_files_properties(src/kernels_avx2.c PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+        endif()
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+        target_sources(tinyembed_kernels PRIVATE src/kernels_neon.c)
+        target_compile_definitions(tinyembed_kernels PUBLIC TE_HAVE_NEON)
+    endif()
+endif()
+
+add_library(tinyembed ${TINYEMBED_SOURCES} $<TARGET_OBJECTS:tinyembed_kernels>)
 add_library(tinyembed::tinyembed ALIAS tinyembed)
 
 generate_export_header(tinyembed
@@ -99,6 +121,10 @@ set_target_properties(tinyembed PROPERTIES
 if(NOT BUILD_SHARED_LIBS)
     target_compile_definitions(tinyembed PUBLIC TINYEMBED_STATIC_DEFINE)
 endif()
+
+# The encoder includes kernels.h, which needs the same SIMD definitions.
+target_compile_definitions(tinyembed PRIVATE
+    $<TARGET_PROPERTY:tinyembed_kernels,INTERFACE_COMPILE_DEFINITIONS>)
 
 # Functions such as erf and exp live in a separate math library on Unix-like systems.
 if(NOT MSVC)
