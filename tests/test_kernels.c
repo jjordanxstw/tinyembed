@@ -2,7 +2,11 @@
  * Checks the forward-pass kernels on small inputs whose results were worked
  * out by hand (or, for erf and exp, from tables to ten digits).
  */
+#include <math.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
 #include "kernels.h"
 #include "test_util.h"
@@ -146,7 +150,105 @@ static void test_l2_normalize(void) {
     CHECK_NEAR(tiny[1], 0.0, 0.0);
 }
 
-int main(void) {
+/* ---- SIMD kernels ---------------------------------------------------------- */
+
+static uint32_t rng_state = 88172645u;
+
+/* xorshift32, scaled to [-1, 1). */
+static float uniform(void) {
+    rng_state ^= rng_state << 13;
+    rng_state ^= rng_state >> 17;
+    rng_state ^= rng_state << 5;
+    return (float)((double)rng_state / 2147483648.0 - 1.0);
+}
+
+#define MAX_N 70
+#define MAX_OUT 11
+#define ROWS 3
+
+/*
+ * Compares a SIMD kernel set with the scalar reference on every length up to
+ * MAX_N, which covers full blocks and every leftover. Single-precision sums
+ * in a different order agree to a few units in the last place of the sum of
+ * absolute products.
+ */
+static void check_kernel_set(const te_kernels *k) {
+    static float a[MAX_N], b[MAX_N];
+    static float x[ROWS * MAX_N], w[MAX_OUT * MAX_N], bias[MAX_OUT];
+    for (size_t n = 0; n <= MAX_N; n++) {
+        double magnitude = 0.0;
+        for (size_t i = 0; i < n; i++) {
+            a[i] = uniform();
+            b[i] = uniform();
+            magnitude += fabs((double)a[i] * b[i]);
+        }
+        CHECK_NEAR(k->dot(a, b, n), te_dot(a, b, n), 1e-6 * (magnitude + 1.0));
+
+        float y_scalar[MAX_N], y_simd[MAX_N];
+        for (size_t i = 0; i < n; i++) {
+            y_scalar[i] = y_simd[i] = uniform();
+        }
+        te_axpy(y_scalar, 0.75f, a, n);
+        k->axpy(y_simd, 0.75f, a, n);
+        for (size_t i = 0; i < n; i++) {
+            CHECK_NEAR(y_simd[i], y_scalar[i], 1e-6);
+        }
+    }
+
+    /* linear_columns: each output equals k->dot exactly, however the outputs are split. */
+    const size_t in_dims[] = {1, 7, 8, 16, 24, 37, MAX_N};
+    for (size_t t = 0; t < sizeof in_dims / sizeof in_dims[0]; t++) {
+        const size_t in = in_dims[t];
+        for (size_t i = 0; i < ROWS * in; i++) {
+            x[i] = uniform();
+        }
+        for (size_t i = 0; i < MAX_OUT * in; i++) {
+            w[i] = uniform();
+        }
+        for (size_t o = 0; o < MAX_OUT; o++) {
+            bias[o] = uniform();
+        }
+        float whole[ROWS * MAX_OUT], parts[ROWS * MAX_OUT], scalar[ROWS * MAX_OUT];
+        k->linear_columns(whole, x, w, bias, ROWS, in, MAX_OUT, 0, MAX_OUT);
+        k->linear_columns(parts, x, w, bias, ROWS, in, MAX_OUT, 0, 3);
+        k->linear_columns(parts, x, w, bias, ROWS, in, MAX_OUT, 3, 9);
+        k->linear_columns(parts, x, w, bias, ROWS, in, MAX_OUT, 9, MAX_OUT);
+        te_linear(scalar, x, w, bias, ROWS, in, MAX_OUT);
+        CHECK(memcmp(whole, parts, sizeof whole) == 0);
+        for (size_t r = 0; r < ROWS; r++) {
+            for (size_t o = 0; o < MAX_OUT; o++) {
+                float want = k->dot(x + r * in, w + o * in, in) + bias[o];
+                CHECK(whole[r * MAX_OUT + o] == want);
+                CHECK_NEAR(whole[r * MAX_OUT + o], scalar[r * MAX_OUT + o], 1e-5);
+            }
+        }
+    }
+}
+
+static void test_simd(void) {
+    int tested = 0;
+#if defined(TE_KERNELS_AVX2)
+    if (te_cpu_has_avx2()) {
+        check_kernel_set(&te_kernels_avx2);
+        tested = 1;
+    }
+#endif
+#if defined(TE_KERNELS_NEON)
+    check_kernel_set(&te_kernels_neon);
+    tested = 1;
+#endif
+    check_kernel_set(&te_kernels_scalar);
+    printf("SIMD kernels %s; selected: %s\n", tested ? "tested" : "not available",
+           te_kernels_select()->name);
+}
+
+int main(int argc, char **argv) {
+    /* With --expect-scalar (and TINYEMBED_SIMD=0), only the selection is checked. */
+    if (argc == 2 && strcmp(argv[1], "--expect-scalar") == 0) {
+        CHECK(strcmp(te_kernels_select()->name, "scalar") == 0);
+        return TEST_EXIT_CODE();
+    }
+    test_simd();
     test_dot();
     test_linear();
     test_axpy_and_add();

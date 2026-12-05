@@ -99,6 +99,7 @@ struct te_context {
 
     void *memory; /* the allocation that holds the arena */
 
+    const te_kernels *kernels; /* scalar or SIMD, chosen for the CPU */
     size_t n_threads;
     te_thread_pool *pool; /* NULL with one thread */
     float *scores;        /* n_threads x max_tokens: attention weights of one query per thread */
@@ -220,6 +221,7 @@ te_status te_context_create(const te_model *model, size_t max_tokens, te_context
     ctx->model = model;
     ctx->config = config;
     ctx->max_tokens = max_tokens;
+    ctx->kernels = te_kernels_select();
 
     arena a = {NULL, 0, 0};
     layout(ctx, &a);
@@ -307,6 +309,10 @@ size_t te_context_threads(const te_context *ctx) {
     return ctx != NULL ? ctx->n_threads : 0;
 }
 
+const char *te_context_kernels(const te_context *ctx) {
+    return ctx != NULL ? ctx->kernels->name : "";
+}
+
 /* ---- Parallel loops ---------------------------------------------------------- */
 
 /* Runs fn over items [0, n_items) on the context's threads. */
@@ -319,6 +325,7 @@ static void parallel(te_context *ctx, te_task_fn fn, void *arg, size_t n_items) 
 }
 
 typedef struct linear_job {
+    const te_kernels *kernels;
     float *y;
     const float *x, *w, *bias;
     size_t rows, in_dim, out_dim;
@@ -327,13 +334,14 @@ typedef struct linear_job {
 static void linear_task(void *arg, size_t begin, size_t end, size_t thread) {
     const linear_job *j = arg;
     (void)thread;
-    te_linear_columns(j->y, j->x, j->w, j->bias, j->rows, j->in_dim, j->out_dim, begin, end);
+    j->kernels->linear_columns(j->y, j->x, j->w, j->bias, j->rows, j->in_dim, j->out_dim, begin,
+                               end);
 }
 
 /* y = x W^T + bias, with the output columns split across threads. */
 static void linear(te_context *ctx, float *y, const float *x, const float *w, const float *bias,
                    size_t rows, size_t in_dim, size_t out_dim) {
-    linear_job job = {y, x, w, bias, rows, in_dim, out_dim};
+    linear_job job = {ctx->kernels, y, x, w, bias, rows, in_dim, out_dim};
     parallel(ctx, linear_task, &job, out_dim);
 }
 
@@ -415,6 +423,7 @@ static void attention_task(void *arg, size_t begin, size_t end, size_t thread) {
     const size_t head_size = h / ctx->config->n_heads;
     const float scale = (float)(1.0 / sqrt((double)head_size));
     float *scores = ctx->scores + thread * ctx->max_tokens;
+    const te_kernels *k = ctx->kernels;
 
     for (size_t item = begin; item < end; item++) {
         const size_t column = item / job->n_tokens * head_size;
@@ -423,13 +432,13 @@ static void attention_task(void *arg, size_t begin, size_t end, size_t thread) {
         const size_t n = ctx->row_length[i];
         const float *q = ctx->query + i * h + column;
         for (size_t j = 0; j < n; j++) {
-            scores[j] = te_dot(q, ctx->key + (start + j) * h + column, head_size) * scale;
+            scores[j] = k->dot(q, ctx->key + (start + j) * h + column, head_size) * scale;
         }
         te_softmax(scores, n);
         float *out = ctx->attention + i * h + column;
         memset(out, 0, head_size * sizeof *out);
         for (size_t j = 0; j < n; j++) {
-            te_axpy(out, scores[j], ctx->value + (start + j) * h + column, head_size);
+            k->axpy(out, scores[j], ctx->value + (start + j) * h + column, head_size);
         }
     }
 }

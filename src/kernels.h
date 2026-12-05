@@ -1,7 +1,9 @@
 /*
- * Numerical kernels of the forward pass: plain scalar C, single-threaded,
- * on row-major float arrays. None of them allocates. The math is described
- * in docs/forward-pass.md. Internal to the library.
+ * Numerical kernels of the forward pass, on row-major float arrays. None of
+ * them allocates. The functions declared here are plain scalar C and are the
+ * reference; the hot ones also have SIMD versions, reached through
+ * te_kernels (docs/performance.md). The math is described in
+ * docs/forward-pass.md. Internal to the library.
  */
 #ifndef TINYEMBED_KERNELS_H
 #define TINYEMBED_KERNELS_H
@@ -58,5 +60,41 @@ void te_softmax(float *x, size_t n);
  * torch.nn.functional.normalize does; a zero vector stays zero.
  */
 void te_l2_normalize(float *x, size_t n);
+
+/*
+ * The kernels that have SIMD versions. Within one set, every output of
+ * linear_columns is computed exactly as `dot` computes it, so results do not
+ * depend on how the outputs are split between calls or threads.
+ */
+typedef struct te_kernels {
+    const char *name; /* "scalar", "avx2" or "neon" */
+    float (*dot)(const float *a, const float *b, size_t n);
+    void (*linear_columns)(float *y, const float *x, const float *w, const float *bias, size_t rows,
+                           size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end);
+    void (*axpy)(float *y, float a, const float *x, size_t n);
+} te_kernels;
+
+/* The scalar functions above, as a kernel set. */
+extern const te_kernels te_kernels_scalar;
+
+#if defined(TE_HAVE_AVX2) && (defined(__x86_64__) || defined(_M_X64))
+#define TE_KERNELS_AVX2 1
+/* AVX2 and FMA versions (src/kernels_avx2.c); only for CPUs where te_cpu_has_avx2() is true. */
+extern const te_kernels te_kernels_avx2;
+/* Whether the CPU and the operating system support AVX2 and FMA. */
+int te_cpu_has_avx2(void);
+#endif
+
+#if defined(TE_HAVE_NEON) && (defined(__aarch64__) || defined(_M_ARM64))
+#define TE_KERNELS_NEON 1
+/* NEON versions (src/kernels_neon.c); every ARM64 CPU has NEON. */
+extern const te_kernels te_kernels_neon;
+#endif
+
+/*
+ * Returns the fastest kernel set this build and CPU support, or the scalar
+ * set if the environment variable TINYEMBED_SIMD is "0".
+ */
+const te_kernels *te_kernels_select(void);
 
 #endif /* TINYEMBED_KERNELS_H */

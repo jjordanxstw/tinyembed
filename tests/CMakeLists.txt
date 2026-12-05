@@ -31,12 +31,20 @@ tinyembed_add_test(model_file)
 tinyembed_add_test(tokenizer)
 tinyembed_add_test(forward)
 
-# The kernels are internal and a shared library does not export them, so this test compiles them.
-add_executable(test_kernels test_kernels.c "${PROJECT_SOURCE_DIR}/src/kernels.c")
+# The kernels are internal and a shared library does not export them, so this test links their
+# object library.
+add_executable(test_kernels test_kernels.c $<TARGET_OBJECTS:tinyembed_kernels>)
 target_include_directories(test_kernels PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_compile_definitions(test_kernels PRIVATE
+    $<TARGET_PROPERTY:tinyembed_kernels,INTERFACE_COMPILE_DEFINITIONS>)
 target_link_libraries(test_kernels PRIVATE tinyembed_test_support)
 tinyembed_test_settings(test_kernels)
 add_test(NAME kernels COMMAND test_kernels)
+
+# The scalar kernels stay the reference: run the forward pass with them too.
+add_test(NAME kernels_scalar COMMAND test_kernels --expect-scalar)
+add_test(NAME forward_scalar COMMAND test_forward)
+set_tests_properties(kernels_scalar forward_scalar PROPERTIES ENVIRONMENT TINYEMBED_SIMD=0)
 
 # Tests that need the exported model are skipped without it, unless it is required.
 if(TINYEMBED_REQUIRE_TEST_MODEL)
@@ -52,6 +60,11 @@ set_tests_properties(tokenizer_model PROPERTIES SKIP_RETURN_CODE 77)
 tinyembed_add_test(forward_model "${CMAKE_CURRENT_SOURCE_DIR}/data/forward_reference.txt"
     "${TINYEMBED_TEST_MODEL}" ${require_model})
 set_tests_properties(forward_model PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME forward_model_scalar COMMAND test_forward_model
+    "${CMAKE_CURRENT_SOURCE_DIR}/data/forward_reference.txt" "${TINYEMBED_TEST_MODEL}"
+    ${require_model})
+set_tests_properties(forward_model_scalar PROPERTIES SKIP_RETURN_CODE 77
+    ENVIRONMENT TINYEMBED_SIMD=0)
 
 if(TARGET tinyembed-cli)
     add_test(NAME cli_version COMMAND tinyembed-cli --version)

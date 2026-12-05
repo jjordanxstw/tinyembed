@@ -364,6 +364,7 @@ int main(int argc, char **argv) {
     /* All CPUs: the results are the same as with one thread, which the end of run() checks. */
     CHECK_EQ_INT(te_context_set_threads(ctx, 0), TE_OK);
     if (te_test_failures == 0) {
+        printf("kernels: %s\n", te_context_kernels(ctx));
         run(model, ctx, &ref);
     }
     te_context_free(ctx);

@@ -412,6 +412,10 @@ static void test_context_arguments(void) {
 
     CHECK_EQ_INT(te_context_max_tokens(ctx), MAX_TOKENS);
     CHECK_EQ_INT(te_context_max_tokens(NULL), 0);
+    const char *kernels = te_context_kernels(ctx);
+    CHECK(strcmp(kernels, "scalar") == 0 || strcmp(kernels, "avx2") == 0 ||
+          strcmp(kernels, "neon") == 0);
+    CHECK(strcmp(te_context_kernels(NULL), "") == 0);
     te_context_free(NULL);
 }
 
