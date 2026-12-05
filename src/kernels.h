@@ -32,17 +32,6 @@ void te_linear_columns(float *y, const float *x, const float *w, const float *bi
                        size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end);
 
 /*
- * te_linear_columns with int8 weights: w[o][i] stands for
- * w[o][i] * scales[o][i / group_size], where `scales` is out_dim x
- * (in_dim / group_size) and group_size divides in_dim. Each output is
- *   bias[o] + sum over groups g of scales[o][g] * (sum over i in g of x[r][i] * w[o][i])
- * with the inner sums in single precision.
- */
-void te_linear_q8_columns(float *y, const float *x, const int8_t *w, const float *scales,
-                          size_t group_size, const float *bias, size_t rows, size_t in_dim,
-                          size_t out_dim, size_t o_begin, size_t o_end);
-
-/*
  * Number of outputs a matrix multiply computes at a time, a multiple of 4:
  * enough weight rows of `in_dim` elements of `element_size` bytes to fill
  * about 128 KiB, so that they stay in cache while every input row passes
@@ -98,19 +87,45 @@ void te_l2_normalize(float *x, size_t n);
 
 /*
  * The kernels that have SIMD versions. Within one set, every output of
- * linear_columns is computed exactly as `dot` computes it, so results do not
- * depend on how the outputs are split between calls or threads.
+ * linear_block is computed exactly as `dot` computes it (plus the bias), so
+ * results do not depend on how the outputs are split between calls, blocks
+ * or threads.
  */
 typedef struct te_kernels {
     const char *name; /* "scalar", "avx2" or "neon" */
     float (*dot)(const float *a, const float *b, size_t n);
-    void (*linear_columns)(float *y, const float *x, const float *w, const float *bias, size_t rows,
-                           size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end);
+    /*
+     * Multiplies the rows of x by a block of weight rows:
+     *   y[r * y_stride + j] = bias[j] + dot(x[r], w[j])
+     * for r < rows and j < n_out, where w is n_out x in_dim and bias may be NULL.
+     */
+    void (*linear_block)(float *y, size_t y_stride, const float *x, const float *w,
+                         const float *bias, size_t rows, size_t in_dim, size_t n_out);
     void (*axpy)(float *y, float a, const float *x, size_t n);
-    void (*linear_q8_columns)(float *y, const float *x, const int8_t *w, const float *scales,
-                              size_t group_size, const float *bias, size_t rows, size_t in_dim,
-                              size_t out_dim, size_t o_begin, size_t o_end);
 } te_kernels;
+
+/*
+ * Computes outputs o_begin <= o < o_end of te_linear with kernel set `k`,
+ * one te_output_block of outputs at a time.
+ */
+void te_linear_with(const te_kernels *k, float *y, const float *x, const float *w,
+                    const float *bias, size_t rows, size_t in_dim, size_t out_dim, size_t o_begin,
+                    size_t o_end);
+
+/* Floats of scratch memory that te_linear_q8_with needs for rows of `in_dim` values. */
+size_t te_q8_scratch_floats(size_t in_dim);
+
+/*
+ * te_linear_with for int8 weights, where w[o][i] stands for
+ * w[o][i] * scales[o][i / group_size]; `scales` is out_dim x
+ * (in_dim / group_size) and group_size divides in_dim. Each block of weight
+ * rows is converted to floats in `scratch` (te_q8_scratch_floats floats),
+ * computing each product in single precision, and multiplied as float
+ * weights, so every input row reuses the conversion.
+ */
+void te_linear_q8_with(const te_kernels *k, float *y, const float *x, const int8_t *w,
+                       const float *scales, size_t group_size, const float *bias, size_t rows,
+                       size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end, float *scratch);
 
 /* The scalar functions above, as a kernel set. */
 extern const te_kernels te_kernels_scalar;

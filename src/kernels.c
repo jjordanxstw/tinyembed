@@ -78,20 +78,31 @@ size_t te_output_block(size_t in_dim, size_t element_size) {
     return block < 4 ? 4 : block;
 }
 
-void te_linear_columns(float *y, const float *x, const float *w, const float *bias, size_t rows,
-                       size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end) {
-    const size_t block = te_output_block(in_dim, sizeof(float));
-    for (size_t ob = o_begin; ob < o_end; ob += block) {
-        const size_t oe = o_end - ob > block ? ob + block : o_end;
-        for (size_t r = 0; r < rows; r++) {
-            const float *x_row = x + r * in_dim;
-            float *y_row = y + r * out_dim;
-            for (size_t o = ob; o < oe; o++) {
-                float sum = te_dot(x_row, w + o * in_dim, in_dim);
-                y_row[o] = bias != NULL ? sum + bias[o] : sum;
-            }
+/* The scalar linear_block: every output is te_dot plus the bias. */
+static void linear_block_scalar(float *y, size_t y_stride, const float *x, const float *w,
+                                const float *bias, size_t rows, size_t in_dim, size_t n_out) {
+    for (size_t r = 0; r < rows; r++) {
+        for (size_t j = 0; j < n_out; j++) {
+            float sum = te_dot(x + r * in_dim, w + j * in_dim, in_dim);
+            y[r * y_stride + j] = bias != NULL ? sum + bias[j] : sum;
         }
     }
+}
+
+void te_linear_with(const te_kernels *k, float *y, const float *x, const float *w,
+                    const float *bias, size_t rows, size_t in_dim, size_t out_dim, size_t o_begin,
+                    size_t o_end) {
+    const size_t block = te_output_block(in_dim, sizeof(float));
+    for (size_t ob = o_begin; ob < o_end; ob += block) {
+        const size_t n = o_end - ob < block ? o_end - ob : block;
+        k->linear_block(y + ob, out_dim, x, w + ob * in_dim, bias != NULL ? bias + ob : NULL, rows,
+                        in_dim, n);
+    }
+}
+
+void te_linear_columns(float *y, const float *x, const float *w, const float *bias, size_t rows,
+                       size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end) {
+    te_linear_with(&te_kernels_scalar, y, x, w, bias, rows, in_dim, out_dim, o_begin, o_end);
 }
 
 void te_linear(float *y, const float *x, const float *w, const float *bias, size_t rows,
@@ -99,30 +110,31 @@ void te_linear(float *y, const float *x, const float *w, const float *bias, size
     te_linear_columns(y, x, w, bias, rows, in_dim, out_dim, 0, out_dim);
 }
 
-void te_linear_q8_columns(float *y, const float *x, const int8_t *w, const float *scales,
-                          size_t group_size, const float *bias, size_t rows, size_t in_dim,
-                          size_t out_dim, size_t o_begin, size_t o_end) {
+size_t te_q8_scratch_floats(size_t in_dim) {
+    return te_output_block(in_dim, sizeof(float)) * in_dim;
+}
+
+void te_linear_q8_with(const te_kernels *k, float *y, const float *x, const int8_t *w,
+                       const float *scales, size_t group_size, const float *bias, size_t rows,
+                       size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end,
+                       float *scratch) {
+    const size_t block = te_output_block(in_dim, sizeof(float));
     const size_t n_groups = in_dim / group_size;
-    const size_t block = te_output_block(in_dim, sizeof(int8_t));
     for (size_t ob = o_begin; ob < o_end; ob += block) {
-        const size_t oe = o_end - ob > block ? ob + block : o_end;
-        for (size_t r = 0; r < rows; r++) {
-            const float *x_row = x + r * in_dim;
-            float *y_row = y + r * out_dim;
-            for (size_t o = ob; o < oe; o++) {
-                const int8_t *w_row = w + o * in_dim;
-                const float *s_row = scales + o * n_groups;
-                float sum = 0.0f;
-                for (size_t g = 0; g < n_groups; g++) {
-                    float part = 0.0f;
-                    for (size_t i = g * group_size; i < (g + 1) * group_size; i++) {
-                        part += x_row[i] * (float)w_row[i];
-                    }
-                    sum += part * s_row[g];
+        const size_t n = o_end - ob < block ? o_end - ob : block;
+        for (size_t j = 0; j < n; j++) {
+            const int8_t *q = w + (ob + j) * in_dim;
+            const float *s = scales + (ob + j) * n_groups;
+            float *out = scratch + j * in_dim;
+            for (size_t g = 0; g < n_groups; g++) {
+                const float scale = s[g];
+                for (size_t i = g * group_size; i < (g + 1) * group_size; i++) {
+                    out[i] = (float)q[i] * scale;
                 }
-                y_row[o] = bias != NULL ? sum + bias[o] : sum;
             }
         }
+        k->linear_block(y + ob, out_dim, x, scratch, bias != NULL ? bias + ob : NULL, rows, in_dim,
+                        n);
     }
 }
 
@@ -199,8 +211,7 @@ void te_l2_normalize(float *x, size_t n) {
     }
 }
 
-const te_kernels te_kernels_scalar = {"scalar", te_dot, te_linear_columns, te_axpy,
-                                      te_linear_q8_columns};
+const te_kernels te_kernels_scalar = {"scalar", te_dot, linear_block_scalar, te_axpy};
 
 #if defined(TE_KERNELS_AVX2)
 int te_cpu_has_avx2(void) {
