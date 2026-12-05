@@ -66,6 +66,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/forward-pass.md` and decision record 0008.
 - `tinyembed-cli embed`, which prints the embeddings of one or more texts,
   as plain numbers or as JSON (`--json`).
+- Thread pool over pthreads and Win32 threads. `te_context_set_threads` and
+  `te_context_threads` choose how many threads run the forward pass (0: one
+  per CPU), with identical results for any count; `embed --threads N` in the
+  CLI; `TE_ERR_THREAD`; `docs/performance.md` and decision record 0009.
 
 ### Fixed
 
