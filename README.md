@@ -133,6 +133,33 @@ per-configuration folder, for example `build/dev/bin/Debug/`.
 | `TINYEMBED_TEST_MODEL_INT8` | `models/multilingual-e5-small-q8.temb` | Exported int8 model for the int8 comparison |
 | `TINYEMBED_REQUIRE_TEST_MODEL` | `OFF` | Fail, instead of skip, those tests when the model is missing |
 
+## Using tinyembed in a project
+
+`cmake --install` writes the library, its headers, a CMake package and a
+pkg-config file:
+
+```bash
+cmake --preset release && cmake --build --preset release
+cmake --install build/release --prefix /opt/tinyembed
+```
+
+With CMake, find the package and link the imported target
+([examples/cmake](examples/cmake)):
+
+```cmake
+find_package(tinyembed 0.1 REQUIRED)   # with -DCMAKE_PREFIX_PATH=/opt/tinyembed
+target_link_libraries(my_program PRIVATE tinyembed::tinyembed)
+```
+
+Other build systems can use pkg-config:
+
+```bash
+PKG_CONFIG_PATH=/opt/tinyembed/lib/pkgconfig cc my_program.c $(pkg-config --cflags --libs tinyembed)
+```
+
+Configure with `-DBUILD_SHARED_LIBS=ON` for a shared library; what each
+release may change in its interface is in [docs/abi.md](docs/abi.md).
+
 ## Exporting a model
 
 Weights are not stored in this repository. The exporter downloads a model
@@ -174,6 +201,7 @@ apps/bench/          tinyembed-bench and its texts
 tests/               Test executables, run with CTest
 cmake/               Build templates
 docs/                Architecture, weight format, tokenizer and decision records
+examples/            Programs that use an installed tinyembed
 tools/               Python exporter, generators and their tests (uv); not used at runtime
 ```
 

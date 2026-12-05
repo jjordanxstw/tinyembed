@@ -47,7 +47,7 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org/):
 - **Types:** `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`,
   `ci`, `chore`
 - **Scopes used in this repository:** `core` (the library), `cli`, `bench`, `tools`, `cmake`,
-  `github`
+  `examples`, `github`
 - Keep the summary under 72 characters. Use the body to explain *why* when it
   is not obvious.
 - **Code and its tests go in separate commits:** first the `feat` or `fix`
