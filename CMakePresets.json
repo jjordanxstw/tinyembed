@@ -23,12 +23,20 @@
       "inherits": "dev",
       "binaryDir": "${sourceDir}/build/asan",
       "cacheVariables": { "TINYEMBED_SANITIZE": "ON" }
+    },
+    {
+      "name": "tsan",
+      "displayName": "Debug with ThreadSanitizer",
+      "inherits": "dev",
+      "binaryDir": "${sourceDir}/build/tsan",
+      "cacheVariables": { "TINYEMBED_SANITIZE_THREAD": "ON" }
     }
   ],
   "buildPresets": [
     { "name": "dev", "configurePreset": "dev", "configuration": "Debug" },
     { "name": "release", "configurePreset": "release", "configuration": "Release" },
-    { "name": "asan", "configurePreset": "asan", "configuration": "Debug" }
+    { "name": "asan", "configurePreset": "asan", "configuration": "Debug" },
+    { "name": "tsan", "configurePreset": "tsan", "configuration": "Debug" }
   ],
   "testPresets": [
     {
@@ -46,6 +54,12 @@
     {
       "name": "asan",
       "configurePreset": "asan",
+      "configuration": "Debug",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan",
       "configuration": "Debug",
       "output": { "outputOnFailure": true }
     }
