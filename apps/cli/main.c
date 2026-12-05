@@ -23,7 +23,7 @@ static void print_usage(FILE *out) {
             "usage: " PROGRAM " [--help] [--version]\n"
             "       " PROGRAM " inspect MODEL\n"
             "       " PROGRAM " tokenize MODEL TEXT\n"
-            "       " PROGRAM " embed [--json] MODEL TEXT...\n"
+            "       " PROGRAM " embed [--json] [--threads N] MODEL TEXT...\n"
             "\n"
             "Text embedding inference with tinyembed.\n"
             "\n"
@@ -33,7 +33,8 @@ static void print_usage(FILE *out) {
             "  tokenize MODEL TEXT  print the token IDs and pieces of TEXT (UTF-8)\n"
             "  embed MODEL TEXT...  print the embedding of each TEXT (UTF-8) on its own line,\n"
             "                       as space-separated numbers; with --json, as one JSON\n"
-            "                       array that holds an array of numbers per TEXT\n");
+            "                       array that holds an array of numbers per TEXT; --threads\n"
+            "                       sets the number of threads (default 1, 0: one per CPU)\n");
 }
 
 /* Formats a byte count with a binary unit, such as "1.5 MiB". */
@@ -204,15 +205,39 @@ static void print_embeddings(const float *embeddings, size_t n_texts, size_t siz
     }
 }
 
+/* Parses a non-negative decimal count. Returns 0 on success. */
+static int parse_count(const char *text, size_t *out) {
+    char *end = NULL;
+    if (text[0] < '0' || text[0] > '9') {
+        return -1;
+    }
+    unsigned long value = strtoul(text, &end, 10);
+    if (*end != '\0') {
+        return -1;
+    }
+    *out = (size_t)value;
+    return 0;
+}
+
 static int cmd_embed(int argc, char **argv) {
     int json = 0;
+    size_t n_threads = 1;
     for (; argc > 0 && strncmp(argv[0], "--", 2) == 0; argc--, argv++) {
-        if (strcmp(argv[0], "--json") != 0) {
+        if (strcmp(argv[0], "--json") == 0) {
+            json = 1;
+        } else if (strcmp(argv[0], "--threads") == 0) {
+            if (argc < 2 || parse_count(argv[1], &n_threads) != 0) {
+                fprintf(stderr, PROGRAM ": --threads needs a number\n\n");
+                print_usage(stderr);
+                return EXIT_USAGE;
+            }
+            argc--;
+            argv++;
+        } else {
             fprintf(stderr, PROGRAM ": unknown option '%s' for embed\n\n", argv[0]);
             print_usage(stderr);
             return EXIT_USAGE;
         }
-        json = 1;
     }
     if (argc < 2) {
         fprintf(stderr, PROGRAM ": embed needs a model file and at least one text\n\n");
@@ -234,6 +259,9 @@ static int cmd_embed(int argc, char **argv) {
     float *embeddings = malloc(n_texts * size * sizeof *embeddings);
     status = sizes != NULL && embeddings != NULL ? te_context_create(model, 0, &ctx)
                                                  : TE_ERR_OUT_OF_MEMORY;
+    if (status == TE_OK) {
+        status = te_context_set_threads(ctx, n_threads);
+    }
     if (status == TE_OK) {
         for (size_t i = 0; i < n_texts; i++) {
             sizes[i] = strlen(texts[i]);
