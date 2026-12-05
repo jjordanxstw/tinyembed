@@ -172,10 +172,51 @@ if(TINYEMBED_BUILD_TESTS)
     add_subdirectory(tests)
 endif()
 
-install(TARGETS tinyembed
+# ---- Installation and package -------------------------------------------------
+include(CMakePackageConfigHelpers)
+set(TINYEMBED_CMAKE_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/tinyembed")
+
+install(TARGETS tinyembed EXPORT tinyembedTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY include/ "${PROJECT_BINARY_DIR}/include/"
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     FILES_MATCHING PATTERN "*.h")
+if(TINYEMBED_BUILD_CLI)
+    install(TARGETS tinyembed-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+
+# find_package(tinyembed): imported target tinyembed::tinyembed.
+install(EXPORT tinyembedTargets
+    NAMESPACE tinyembed::
+    DESTINATION ${TINYEMBED_CMAKE_DIR})
+configure_package_config_file(cmake/tinyembedConfig.cmake.in
+    "${PROJECT_BINARY_DIR}/tinyembedConfig.cmake"
+    INSTALL_DESTINATION ${TINYEMBED_CMAKE_DIR})
+# Before 1.0 a minor release may break the API (docs/abi.md).
+if(PROJECT_VERSION_MAJOR EQUAL 0)
+    set(TINYEMBED_COMPATIBILITY SameMinorVersion)
+else()
+    set(TINYEMBED_COMPATIBILITY SameMajorVersion)
+endif()
+write_basic_package_version_file("${PROJECT_BINARY_DIR}/tinyembedConfigVersion.cmake"
+    COMPATIBILITY ${TINYEMBED_COMPATIBILITY})
+install(FILES "${PROJECT_BINARY_DIR}/tinyembedConfig.cmake"
+    "${PROJECT_BINARY_DIR}/tinyembedConfigVersion.cmake"
+    DESTINATION ${TINYEMBED_CMAKE_DIR})
+
+# pkg-config, for build systems other than CMake (and cgo). The file finds its prefix
+# relative to itself, so the installation can be moved.
+# One ".." per component of the pkgconfig directory: lib/pkgconfig gives ../..
+string(REGEX REPLACE "[^/]+" ".." TINYEMBED_PC_PREFIX "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
+if(BUILD_SHARED_LIBS)
+    set(TINYEMBED_PC_CFLAGS "")
+    set(TINYEMBED_PC_LIBS "")
+else()
+    # A static library brings its own dependencies; cgo does not pass --static.
+    set(TINYEMBED_PC_CFLAGS " -DTINYEMBED_STATIC_DEFINE")
+    set(TINYEMBED_PC_LIBS " -lm -pthread")
+endif()
+configure_file(cmake/tinyembed.pc.in "${PROJECT_BINARY_DIR}/tinyembed.pc" @ONLY)
+install(FILES "${PROJECT_BINARY_DIR}/tinyembed.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")

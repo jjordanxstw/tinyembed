@@ -58,6 +58,46 @@ jobs:
       - name: Test
         run: ctest --test-dir build --build-config Release --output-on-failure
 
+  package:
+    name: CMake package (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux static
+            os: ubuntu-latest
+            cmake-args: ""
+          - name: Windows MSVC shared
+            os: windows-latest
+            cmake-args: -DBUILD_SHARED_LIBS=ON
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and install tinyembed
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake-args }}
+          cmake --build build --config Release
+          cmake --install build --config Release --prefix "$PWD/install"
+      - name: Build the example with find_package
+        run: |
+          cmake -S examples/cmake -B example -DCMAKE_PREFIX_PATH="$PWD/install" -DCMAKE_BUILD_TYPE=Release
+          cmake --build example --config Release
+      - name: Run the example on the fixture model
+        run: |
+          make_fixture=$(find build -type f \( -name make_fixture -o -name make_fixture.exe \) | head -1)
+          "$make_fixture" fixture.temb
+          example=$(find example -type f \( -name similarity -o -name similarity.exe \) | head -1)
+          PATH="$PWD/install/bin:$PATH" "$example" fixture.temb "hello world" "hello"
+      - name: Build the example with pkg-config
+        if: runner.os == 'Linux'
+        run: |
+          export PKG_CONFIG_PATH="$PWD/install/lib/pkgconfig"
+          cc -std=c11 examples/cmake/similarity.c $(pkg-config --cflags --libs tinyembed) -o similarity-pc
+          ./similarity-pc fixture.temb "hello world" "hello"
+
   tools:
     name: Python tools
     runs-on: ubuntu-latest

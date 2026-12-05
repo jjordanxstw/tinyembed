@@ -100,6 +100,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `make_fixture --quantize`, the `TINYEMBED_TEST_MODEL_INT8` CMake path, a CI
   step that exports and tests the int8 model, and decision record 0011.
 
+- CMake package: `cmake --install` writes `tinyembedConfig.cmake` with the
+  imported target `tinyembed::tinyembed`, a version file and a relocatable
+  `tinyembed.pc` for pkg-config; `examples/cmake` uses it, and a CI job
+  installs the package on Linux (static) and Windows (shared) and builds the
+  example with `find_package` and pkg-config.
 - `TINYEMBED_MAKE_VERSION`, `TINYEMBED_VERSION_NUMBER` and
   `te_version_number()` for version checks at compile time and run time.
 - `docs/abi.md`, the API and ABI policy (decision record 0013), and a test
