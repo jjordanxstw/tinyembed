@@ -20,6 +20,48 @@
 /* 1 / sqrt(2), for GELU. */
 #define TE_SQRT1_2 0.70710678118654752440f
 
+float te_exp(float x) {
+    if (x < -87.33654f) {
+        return 0.0f; /* below the smallest normal float */
+    }
+    if (x > 88.3762589f) {
+        x = 88.3762589f; /* exp(x) times 2^-127 must stay normal */
+    }
+    /* x = n ln(2) + r, with ln(2) split in two parts so that r is exact. */
+    const int n = (int)(x * 1.44269504088896341f + (x >= 0.0f ? 0.5f : -0.5f));
+    const float nf = (float)n;
+    float r = x - nf * 0.693359375f;
+    r = r - nf * -2.12194440e-4f;
+    float p = 1.9875691500e-4f;
+    p = p * r + 1.3981999507e-3f;
+    p = p * r + 8.3334519073e-3f;
+    p = p * r + 4.1665795894e-2f;
+    p = p * r + 1.6666665459e-1f;
+    p = p * r + 5.0000001201e-1f;
+    p = p * (r * r) + r + 1.0f;
+    /* Multiply by 2^n, built from its exponent bits. */
+    const uint32_t bits = (uint32_t)(n + 127) << 23;
+    float scale;
+    memcpy(&scale, &bits, sizeof scale);
+    return p * scale;
+}
+
+/* erfc(z) for z >= 0 (Numerical Recipes, section 6.2: relative error below 1.2e-7). */
+static float erfc_nonnegative(float z) {
+    const float t = 1.0f / (1.0f + 0.5f * z);
+    float p = 0.17087277f;
+    p = p * t - 0.82215223f;
+    p = p * t + 1.48851587f;
+    p = p * t - 1.13520398f;
+    p = p * t + 0.27886807f;
+    p = p * t - 0.18628806f;
+    p = p * t + 0.09678418f;
+    p = p * t + 0.37409196f;
+    p = p * t + 1.00002368f;
+    p = p * t - 1.26551223f;
+    return t * te_exp(p - z * z);
+}
+
 /* Smallest norm te_l2_normalize divides by, the default eps of torch.nn.functional.normalize. */
 #define TE_NORMALIZE_EPS 1e-12
 
@@ -119,7 +161,8 @@ void te_layer_norm(float *x, const float *gamma, const float *beta, size_t rows,
 
 void te_gelu(float *x, size_t n) {
     for (size_t i = 0; i < n; i++) {
-        x[i] = 0.5f * x[i] * (1.0f + erff(x[i] * TE_SQRT1_2));
+        const float tail = 0.5f * erfc_nonnegative(fabsf(x[i]) * TE_SQRT1_2);
+        x[i] *= x[i] < 0.0f ? tail : 1.0f - tail;
     }
 }
 
@@ -132,7 +175,7 @@ void te_softmax(float *x, size_t n) {
     }
     double sum = 0.0;
     for (size_t i = 0; i < n; i++) {
-        x[i] = expf(x[i] - max);
+        x[i] = te_exp(x[i] - max);
         sum += x[i];
     }
     /* The largest term is exp(0) = 1, so sum >= 1. */

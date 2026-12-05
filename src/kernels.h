@@ -65,13 +65,28 @@ void te_add(float *y, const float *x, size_t n);
 void te_layer_norm(float *x, const float *gamma, const float *beta, size_t rows, size_t dim,
                    float eps);
 
-/* Exact GELU in place: x * Phi(x) = x / 2 * (1 + erf(x / sqrt(2))), for n values. */
+/*
+ * exp(x) in single precision, for x <= 88: range reduction to |r| <= ln(2)/2
+ * and a degree-6 polynomial (the Cephes expf coefficients), accurate to about
+ * 2e-7 relative. Inputs below -87.3 give 0. It does not call the C library,
+ * whose expf is up to 15 times slower on some platforms.
+ */
+float te_exp(float x);
+
+/*
+ * GELU in place, x * Phi(x) with Phi the standard normal distribution
+ * function, for n values. Phi is computed from erfc with the Chebyshev
+ * approximation of Numerical Recipes (relative error below 1.2e-7) and
+ * te_exp: as 0.5 * erfc(|x| / sqrt(2)) for x < 0, and one minus that for
+ * x >= 0. The error is below 3e-7 |x|, and below 2e-6 of the result for
+ * -4 <= x < 0, where the result is small but not negligible.
+ */
 void te_gelu(float *x, size_t n);
 
 /*
  * Softmax in place over `n` values (n > 0): exp(x[i] - max) divided by the
- * sum of those terms, so large inputs cannot overflow. The sum is computed
- * in double precision.
+ * sum of those terms, so large inputs cannot overflow. exp is te_exp; the sum
+ * is computed in double precision.
  */
 void te_softmax(float *x, size_t n);
 

@@ -68,6 +68,26 @@ difference 1.5e-6 on hidden states and 1.4e-7 on embeddings, against 1.6e-6
 and 1.7e-7). The scalar kernels remain the reference: CTest runs the forward
 tests a second time with `TINYEMBED_SIMD=0`.
 
+## exp and GELU
+
+GELU (1,536 values per token per layer) and the softmax of attention
+(`T` values per query per head) need `erf` and `exp`. The C library's
+versions differ a lot in speed: on the i5-12500H, `erff` takes 51 ns and
+`expf` 34 ns with MinGW-w64, against 8.4 and 2.3 ns with glibc. With
+MinGW, GELU alone cost about 0.9 ms per token, as much as the matrix
+multiplies.
+
+tinyembed therefore computes them itself
+([ADR 0012](adr/0012-exp-and-erf-without-the-c-library.md)): `te_exp`
+reduces the argument to `|r| <= ln(2)/2` and evaluates the degree-6
+polynomial of Cephes' `expf` (largest relative error 7.9e-8 over its range),
+and GELU evaluates `erfc` with the Chebyshev approximation of *Numerical
+Recipes* through `te_exp` (error below 1.8e-7 |x|). The real-model
+comparison with PyTorch is unchanged (largest difference 1.4e-6 on hidden
+states, 1.4e-7 on embeddings), and on Windows a single thread runs about
+twice as fast. The kernel test checks both functions against double
+precision over their whole range.
+
 ## int8 weights
 
 `tools/export_model.py --quantize int8` stores the word embeddings and the

@@ -76,6 +76,10 @@ GELU(z) = z * Phi(z) = z / 2 * (1 + erf(z / sqrt(2)))
 
 GELU is the exact form (Hendrycks and Gimpel, 2016), which is what
 `hidden_act = "gelu"` means in Hugging Face, not the tanh approximation.
+`Phi` is computed from `erfc` with a Chebyshev approximation whose relative
+error is below 1.2e-7 (Press et al., *Numerical Recipes*, section 6.2), so
+the result is within 2e-7 |z| of the exact GELU
+([ADR 0012](adr/0012-exp-and-erf-without-the-c-library.md)).
 Softmax subtracts the row maximum before `exp`, so no input can overflow.
 The implementation never stores `S_h`: for each query it computes one row of
 scores into a buffer of `T` floats, applies softmax and accumulates the
@@ -136,8 +140,11 @@ before the forward pass, does allocate.
 - Layer norm statistics, the softmax denominator, the pooled mean and the
   L2 norm are summed in double precision. These are cheap (once per token or
   per row) and keep cancellation out of the variance.
-- `erff`, `expf` and `sqrt` come from the C library, so results can differ
-  in the last bit between platforms. GCC and Clang on x86-64 give identical
+- `exp` (in softmax and GELU) and `erfc` are computed by tinyembed itself
+  (`te_exp`: range reduction and the Cephes polynomial, relative error
+  8e-8), not by the C library, whose speed varies by a factor of up to 15
+  between platforms. Only `sqrt` comes from the C library, and it is
+  correctly rounded everywhere. GCC and Clang on x86-64 give identical
   results in Debug and Release builds.
 
 ## Accuracy
