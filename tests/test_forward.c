@@ -1,6 +1,6 @@
 /*
- * Runs the forward pass on the fixture model, with its weights replaced by
- * small pseudo-random values, and compares it with a plain double-precision
+ * Runs the forward pass on the fixture model, with small pseudo-random
+ * weights in f32 and in int8, and compares it with a plain double-precision
  * implementation of the same equations (docs/forward-pass.md) written here
  * independently: full attention matrices, no packing, no kernels. Also checks
  * batching, truncation, the position offset and argument errors.
@@ -31,49 +31,65 @@
 
 /* ---- Pseudo-random weights ------------------------------------------------------ */
 
-static uint32_t rng_state = 2463534242u;
-
-/* xorshift32, scaled to [-1, 1). */
-static float uniform(void) {
-    rng_state ^= rng_state << 13;
-    rng_state ^= rng_state >> 17;
-    rng_state ^= rng_state << 5;
-    return (float)((double)rng_state / 2147483648.0 - 1.0);
+/* A pseudo-random value in [-1, 1) for each (tensor, element), from an integer hash. */
+static float hash_uniform(size_t index, size_t element) {
+    uint32_t x = (uint32_t)(index * 2654435761u) ^ (uint32_t)(element * 2246822519u) ^ 0x9e3779b9u;
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return (float)((double)x / 2147483648.0 - 1.0);
 }
 
 /*
- * Replaces the fixture's encoder weights: layer norm weights become 1 +- 0.25,
- * everything else +- 0.5, so that attention and GELU work in their curved
- * range instead of saturating.
+ * Weights for the fixture: layer norm weights 1 +- 0.25, everything else
+ * +- 0.5, so that attention and GELU work in their curved range instead of
+ * saturating.
  */
-static void randomize_weights(fixture *f) {
-    uint32_t count = fx_get_u32(f->data + FX_HDR_TENSOR_COUNT);
-    for (uint32_t i = 0; i < count; i++) {
-        const unsigned char *entry = f->data + fixture_entry_offset(f, i);
-        const char *name = (const char *)entry + FX_ENT_NAME;
-        if (fx_get_u32(entry + FX_ENT_DTYPE) != TE_DTYPE_F32 ||
-            strncmp(name, "tokenizer.", 10) == 0) {
-            continue;
-        }
-        size_t n = (size_t)fx_get_u64(entry + FX_ENT_SIZE) / 4;
-        unsigned char *data = f->data + (size_t)fx_get_u64(entry + FX_ENT_OFFSET);
-        int is_norm_weight = strstr(name, "LayerNorm.weight") != NULL;
-        for (size_t k = 0; k < n; k++) {
-            float u = uniform();
-            fx_put_f32(data + 4 * k, is_norm_weight ? 1.0f + 0.25f * u : 0.5f * u);
-        }
-    }
+static float random_weight(size_t index, size_t element) {
+    float u = hash_uniform(index, element);
+    return strstr(fixture_tensor_name(index), "LayerNorm.weight") != NULL ? 1.0f + 0.25f * u
+                                                                          : 0.5f * u;
 }
 
 /* ---- Reference implementation ------------------------------------------------ */
 
+/*
+ * Returns the values of a weight as floats. An int8 weight is multiplied by
+ * its "<name>.scale" tensor into one of a ring of buffers, which is enough for
+ * the few weights the reference uses at a time.
+ */
 static const float *tensor(const te_model *model, const char *name) {
+    static float buffers[32][FX_VOCAB_SIZE * FX_INTERMEDIATE_SIZE];
+    static size_t next;
     const te_tensor *t = NULL;
     if (te_model_find_tensor(model, name, &t) != TE_OK) {
         FAIL(name);
         return NULL;
     }
-    return t->data;
+    if (t->dtype == TE_DTYPE_F32) {
+        return t->data;
+    }
+    char scale_name[96];
+    const te_tensor *scales = NULL;
+    snprintf(scale_name, sizeof scale_name, "%s.scale", name);
+    if (t->dtype != TE_DTYPE_I8 || te_model_find_tensor(model, scale_name, &scales) != TE_OK ||
+        (size_t)t->shape[0] * t->shape[1] > FX_VOCAB_SIZE * FX_INTERMEDIATE_SIZE) {
+        FAIL(name);
+        return NULL;
+    }
+    const size_t cols = t->shape[1];
+    const size_t n_groups = scales->shape[1];
+    const signed char *q = t->data;
+    const float *s = scales->data;
+    float *out = buffers[next++ % 32];
+    for (size_t r = 0; r < t->shape[0]; r++) {
+        for (size_t c = 0; c < cols; c++) {
+            out[r * cols + c] = (float)q[r * cols + c] * s[r * n_groups + c / (cols / n_groups)];
+        }
+    }
+    return out;
 }
 
 static const float *layer_tensor(const te_model *model, unsigned layer, const char *suffix) {
@@ -398,6 +414,59 @@ static void test_threads(void) {
     te_context_free(c);
 }
 
+/*
+ * Int8 weights, with groups of 4 (the scalar kernel in every build) and 8
+ * (SIMD kernels too): the forward pass matches the reference on the
+ * dequantized weights, stays close to the f32 model, and does not depend on
+ * the thread count.
+ */
+static void test_quantized(void) {
+    const uint32_t group_sizes[] = {4, 8};
+    for (size_t g = 0; g < COUNT(group_sizes); g++) {
+        fixture image_q8;
+        fixture_options options = {random_weight, group_sizes[g]};
+        te_model *m = NULL;
+        te_context *c = NULL;
+        if (fixture_build_with(&image_q8, &options) != 0) {
+            FAIL("out of memory");
+            return;
+        }
+        CHECK_EQ_INT(te_model_load_from_memory(image_q8.data, image_q8.size, &m), TE_OK);
+        CHECK_EQ_INT(te_context_create(m, 0, &c), TE_OK);
+        if (c != NULL) {
+            const te_tensor *t = NULL;
+            CHECK_EQ_INT(te_model_find_tensor(m, "encoder.layer.1.output.dense.weight", &t), TE_OK);
+            CHECK(t != NULL && t->dtype == TE_DTYPE_I8);
+
+            const int32_t ids[] = {0, 7, 8, 9, 9, 10, 15, 3, 1, 11, 6, 2};
+            check_hidden_states(c, m, ids, COUNT(ids));
+
+            float q8[H];
+            float f32[H];
+            CHECK_EQ_INT(te_embed(c, "hello world", 11, q8, H), TE_OK);
+            CHECK_EQ_INT(te_embed(ctx, "hello world", 11, f32, H), TE_OK);
+            double cosine = 0.0;
+            for (size_t d = 0; d < H; d++) {
+                cosine += (double)q8[d] * f32[d];
+            }
+            printf("int8, groups of %lu: cosine similarity with f32 %.6f\n",
+                   (unsigned long)group_sizes[g], cosine);
+            CHECK(cosine > 0.99);
+
+            enum { BATCH = 5 * H, STATES = N_HIDDEN_STATES * 12 * H };
+            static float batch_one[BATCH], batch_many[BATCH], states_one[STATES],
+                states_many[STATES];
+            run_with_threads(c, 1, batch_one, states_one);
+            run_with_threads(c, 3, batch_many, states_many);
+            CHECK(memcmp(batch_one, batch_many, sizeof batch_one) == 0);
+            CHECK(memcmp(states_one, states_many, sizeof states_one) == 0);
+        }
+        te_context_free(c);
+        te_model_free(m);
+        fixture_free(&image_q8);
+    }
+}
+
 static void test_context_arguments(void) {
     te_context *c = (te_context *)&image; /* a sentinel that must be overwritten */
     CHECK_EQ_INT(te_context_create(NULL, 0, &c), TE_ERR_INVALID_ARGUMENT);
@@ -464,11 +533,11 @@ static void test_hidden_states_arguments(void) {
 }
 
 int main(void) {
-    if (fixture_build(&image) != 0) {
+    fixture_options options = {random_weight, 0};
+    if (fixture_build_with(&image, &options) != 0) {
         FAIL("out of memory");
         return TEST_EXIT_CODE();
     }
-    randomize_weights(&image);
     CHECK_EQ_INT(te_model_load_from_memory(image.data, image.size, &model), TE_OK);
     CHECK_EQ_INT(te_context_create(model, 0, &ctx), TE_OK);
     if (model != NULL && ctx != NULL) {
@@ -481,6 +550,7 @@ int main(void) {
         test_embed_arguments();
         test_hidden_states_arguments();
         test_threads();
+        test_quantized();
     }
     te_context_free(ctx);
     te_model_free(model);

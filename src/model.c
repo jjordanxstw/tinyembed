@@ -17,8 +17,10 @@
 _Static_assert(CHAR_BIT == 8, "tinyembed needs 8-bit bytes");
 _Static_assert(sizeof(float) == 4, "tinyembed needs 32-bit IEEE 754 floats");
 
-/* Format constants, version 1. */
-#define TEMB_VERSION 1u
+/* Format constants. Version 2 adds int8 matrix weights; everything else is as in version 1. */
+#define TEMB_MIN_VERSION 1u
+#define TEMB_MAX_VERSION 2u
+#define TEMB_QUANTIZED_VERSION 2u
 #define TEMB_HEADER_SIZE 128u
 #define TEMB_ENTRY_SIZE 104u
 #define TEMB_NAME_SIZE 64u
@@ -71,6 +73,7 @@ enum { PIECE_NORMAL = 1, PIECE_UNKNOWN = 2, PIECE_CONTROL = 3, PIECE_BYTE = 6 };
 
 struct te_model {
     te_model_config config;
+    uint32_t version;          /* format version of the file */
     te_tensor *tensors;        /* in file order */
     const te_tensor **by_name; /* sorted by name, for lookups */
     size_t n_tensors;
@@ -299,6 +302,42 @@ static te_status require_tensor(const te_model *model, const char *name, te_dtyp
     return TE_OK;
 }
 
+/*
+ * Checks a matrix weight that may be quantized: either f32 rows x cols, or,
+ * from version 2 on, i8 rows x cols with an f32 tensor "<name>.scale" of
+ * rows x n_groups, where n_groups divides cols and every scale is finite and
+ * not negative.
+ */
+static te_status require_matrix(const te_model *model, const char *name, uint32_t rows,
+                                uint32_t cols) {
+    const te_tensor *t = find_tensor(model, name);
+    if (t == NULL || t->dtype != TE_DTYPE_I8) {
+        return require_tensor(model, name, TE_DTYPE_F32, rows, cols, NULL);
+    }
+    if (model->version < TEMB_QUANTIZED_VERSION) {
+        return TE_ERR_BAD_MODEL;
+    }
+    te_status status = require_tensor(model, name, TE_DTYPE_I8, rows, cols, NULL);
+    if (status != TE_OK) {
+        return status;
+    }
+    char scale_name[TEMB_NAME_SIZE + 8];
+    snprintf(scale_name, sizeof scale_name, "%s.scale", name);
+    const te_tensor *scales = find_tensor(model, scale_name);
+    if (scales == NULL || scales->dtype != TE_DTYPE_F32 || scales->n_dims != 2 ||
+        scales->shape[0] != rows || cols % scales->shape[1] != 0) {
+        return TE_ERR_BAD_MODEL;
+    }
+    const unsigned char *bytes = scales->data;
+    for (size_t i = 0; i < scales->size / 4; i++) {
+        float scale = read_f32(bytes + 4 * i);
+        if (!isfinite(scale) || scale < 0.0f) {
+            return TE_ERR_BAD_MODEL;
+        }
+    }
+    return TE_OK;
+}
+
 /* Checks that every weight a BERT encoder needs is present with the right shape. */
 static te_status check_encoder_tensors(const te_model *model) {
     const te_model_config *c = &model->config;
@@ -306,8 +345,8 @@ static te_status check_encoder_tensors(const te_model *model) {
     const uint32_t inter = c->intermediate_size;
     te_status status;
 
-    if ((status = require_tensor(model, "embeddings.word_embeddings.weight", TE_DTYPE_F32,
-                                 c->vocab_size, hidden, NULL)) != TE_OK ||
+    if ((status = require_matrix(model, "embeddings.word_embeddings.weight", c->vocab_size,
+                                 hidden)) != TE_OK ||
         (status = require_tensor(model, "embeddings.position_embeddings.weight", TE_DTYPE_F32,
                                  c->max_positions, hidden, NULL)) != TE_OK ||
         (status = require_tensor(model, "embeddings.token_type_embeddings.weight", TE_DTYPE_F32,
@@ -351,7 +390,8 @@ static te_status check_encoder_tensors(const te_model *model) {
             uint32_t cols = layer_tensors[i].cols == 0   ? 0
                             : layer_tensors[i].cols == 1 ? hidden
                                                          : inter;
-            status = require_tensor(model, name, TE_DTYPE_F32, rows, cols, NULL);
+            status = cols == 0 ? require_tensor(model, name, TE_DTYPE_F32, rows, 0, NULL)
+                               : require_matrix(model, name, rows, cols);
             if (status != TE_OK) {
                 return status;
             }
@@ -432,7 +472,8 @@ static te_status parse_model(te_model *model, const unsigned char *data, size_t 
     if (size < TEMB_HEADER_SIZE) {
         return TE_ERR_TRUNCATED;
     }
-    if (read_u32(data + HDR_VERSION) != TEMB_VERSION) {
+    model->version = read_u32(data + HDR_VERSION);
+    if (model->version < TEMB_MIN_VERSION || model->version > TEMB_MAX_VERSION) {
         return TE_ERR_UNSUPPORTED_VERSION;
     }
 

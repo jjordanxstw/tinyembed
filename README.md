@@ -126,6 +126,7 @@ per-configuration folder, for example `build/dev/bin/Debug/`.
 | `TINYEMBED_SIMD` | `ON` | Build the AVX2/FMA (x86-64) and NEON (ARM64) kernels, chosen at run time |
 | `BUILD_SHARED_LIBS` | `OFF` | Build a shared library instead of a static one |
 | `TINYEMBED_TEST_MODEL` | `models/multilingual-e5-small.temb` | Exported model for the tests that need real weights |
+| `TINYEMBED_TEST_MODEL_INT8` | `models/multilingual-e5-small-q8.temb` | Exported int8 model for the int8 comparison |
 | `TINYEMBED_REQUIRE_TEST_MODEL` | `OFF` | Fail, instead of skip, those tests when the model is missing |
 
 ## Exporting a model
@@ -143,6 +144,14 @@ uv run --project tools tools/export_model.py --output models/multilingual-e5-sma
 
 For multilingual-e5-small the file is about 453 MiB: 202 tensors, including
 a 250,002-token vocabulary. `models/` and `*.temb` are ignored by git.
+
+`--quantize int8` stores the large matrices as int8 instead, in a 125 MiB
+file whose embeddings stay within cosine similarity 0.9998 of the original
+([performance.md](docs/performance.md)):
+
+```bash
+uv run --project tools tools/export_model.py --quantize int8 --output models/multilingual-e5-small-q8.temb
+```
 
 Tests that need the real model (the comparison of token IDs with Hugging
 Face, and of every layer with PyTorch) look for it at

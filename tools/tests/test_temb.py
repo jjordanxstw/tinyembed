@@ -9,6 +9,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+import export_model
 import temb
 from helpers import FIXTURE_CONFIG, binary, fixture_tensors
 
@@ -81,6 +82,27 @@ def test_matches_the_c_test_fixture(fixture_file, tmp_path):
     assert fixture_file.read_bytes() == c_file.read_bytes()
 
 
+def test_int8_tensors_make_a_version_2_file(tmp_path):
+    path = tmp_path / "q8.temb"
+    tensors = export_model.quantize_tensors(fixture_tensors(), 4)
+    temb.write_temb(path, FIXTURE_CONFIG, tensors)
+    data = path.read_bytes()
+    assert u32(data, 4) == 2
+    _, infos = temb.read_temb(path)
+    assert [t.name for t in infos] == [name for name, _ in tensors]
+    assert {t.dtype for t in infos} >= {temb.DType.I8, temb.DType.F32}
+
+
+def test_matches_the_quantized_c_test_fixture(tmp_path):
+    """Quantization in the exporter and in the C fixture agree byte for byte."""
+    python_file = tmp_path / "python-q8.temb"
+    c_file = tmp_path / "c-q8.temb"
+    tensors = export_model.quantize_tensors(fixture_tensors(), 4)
+    temb.write_temb(python_file, FIXTURE_CONFIG, tensors)
+    subprocess.run([binary("TINYEMBED_MAKE_FIXTURE"), "--quantize", "4", str(c_file)], check=True)
+    assert python_file.read_bytes() == c_file.read_bytes()
+
+
 def test_c_loader_accepts_python_output(fixture_file):
     result = subprocess.run(
         [binary("TINYEMBED_CLI"), "inspect", str(fixture_file)],
@@ -139,7 +161,7 @@ def corrupt(path, offset: int, data: bytes) -> None:
     ("offset", "data", "message"),
     [
         (0, b"TEMX", "bad magic"),
-        (4, struct.pack("<I", 2), "unsupported version"),
+        (4, struct.pack("<I", 3), "unsupported version"),
         (8, struct.pack("<Q", 1), "header says"),
         (24, struct.pack("<I", 0), "tensor table"),
         (128 + 64, struct.pack("<Q", 4544 + 4), "invalid offset"),

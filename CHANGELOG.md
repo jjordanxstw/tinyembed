@@ -76,6 +76,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on ARM64, for the dot products of the forward pass; `te_context_kernels`
   reports the choice, `TINYEMBED_SIMD=0` forces the scalar reference, and the
   `TINYEMBED_SIMD` CMake option leaves them out. Decision record 0010.
+- int8 weights: format version 2 stores the word embeddings and encoder
+  matrices as int8 with one float32 scale per group of columns, written by
+  `export_model.py --quantize int8 [--group-size N]` (124.7 MiB instead of
+  453 MiB for multilingual-e5-small) and run with scalar, AVX2 and NEON int8
+  kernels. Embeddings stay within cosine similarity 0.99988 of PyTorch's.
+  `make_fixture --quantize`, the `TINYEMBED_TEST_MODEL_INT8` CMake path, a CI
+  step that exports and tests the int8 model, and decision record 0011.
 
 ### Fixed
 

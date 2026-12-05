@@ -284,3 +284,81 @@ def test_main_reports_errors(monkeypatch, tiny_model_files, tmp_path, capsys):
     assert export_model.main(["--output", str(tmp_path / "x.temb")]) == 1
     assert "unsupported hidden_act" in capsys.readouterr().err
     assert not (tmp_path / "x.temb").exists()
+
+
+def test_quantize_scales_and_rounds():
+    w = np.array([[1.0, -0.5, 0.25, 0.0], [0.0, 0.0, 0.0, 0.0]], np.float32)
+    q, scales = export_model.quantize(w, 2)
+    assert q.dtype == np.int8 and scales.dtype == np.float32
+    np.testing.assert_array_equal(scales, np.float32([[1 / 127, 0.25 / 127], [0, 0]]))
+    # -0.5 * 127 = -63.5 rounds to the even -64.
+    np.testing.assert_array_equal(q, [[127, -64, 127, 0], [0, 0, 0, 0]])
+    # Every value is within half a step of q * scale.
+    step = np.repeat(scales, 2, axis=1)
+    assert np.all(np.abs(q * step - w) <= step / 2 + 1e-9)
+
+
+def test_quantize_rejects_groups_that_do_not_divide_the_columns():
+    with pytest.raises(export_model.ExportError, match="does not divide"):
+        export_model.quantize(np.zeros((2, 6), np.float32), 4)
+    with pytest.raises(export_model.ExportError, match="does not divide"):
+        export_model.quantize(np.zeros((2, 6), np.float32), 0)
+
+
+def test_quantize_tensors_keeps_vectors_and_position_embeddings():
+    config = export_model.model_config(tiny_config(), 7, SPECIAL, 7)
+    tensors = [(name, np.ones(shape, np.float32)) for name, shape in bert_shapes(config)]
+    quantized = export_model.quantize_tensors(tensors, 4)
+    names = [name for name, _ in quantized]
+    assert names[:3] == [
+        "embeddings.word_embeddings.weight",
+        "embeddings.word_embeddings.weight.scale",
+        "embeddings.position_embeddings.weight",
+    ]
+    assert "encoder.layer.0.output.dense.weight.scale" in names
+    assert "encoder.layer.0.output.dense.bias.scale" not in names
+    assert len(quantized) == len(tensors) + 1 + 6
+    dtypes = dict(quantized)
+    assert dtypes["encoder.layer.0.attention.self.query.weight"].dtype == np.int8
+    assert dtypes["encoder.layer.0.output.dense.weight.scale"].shape == (4, 2)
+    assert dtypes["embeddings.token_type_embeddings.weight"].dtype == np.float32
+    with pytest.raises(export_model.ExportError, match=r"word_embeddings\.weight: group size 3"):
+        export_model.quantize_tensors(tensors, 3)
+
+
+def test_export_quantized(tiny_model_files, tmp_path):
+    output = tmp_path / "tiny-q8.temb"
+    export_model.export(tiny_model_files, output, group_size=4)
+    assert output.read_bytes()[4:8] == (2).to_bytes(4, "little")
+    _, tensors = temb.read_temb(output)
+    by_name = {t.name: t for t in tensors}
+    assert by_name["encoder.layer.0.intermediate.dense.weight"].dtype == temb.DType.I8
+    assert by_name["encoder.layer.0.intermediate.dense.weight.scale"].shape == (8, 1)
+    assert len(tensors) == 5 + 16 + 5 + 7
+
+
+def test_c_runs_quantized_export(tiny_model_files, tmp_path):
+    f32 = tmp_path / "tiny.temb"
+    q8 = tmp_path / "tiny-q8.temb"
+    export_model.export(tiny_model_files, f32)
+    export_model.export(tiny_model_files, q8, group_size=4)
+    vectors = []
+    for path in (f32, q8):
+        result = subprocess.run(
+            [binary("TINYEMBED_CLI"), "embed", str(path), "a b"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        vectors.append(np.array(result.stdout.split(), dtype=np.float64))
+    assert vectors[0] @ vectors[1] > 0.99  # both are normalized
+
+
+def test_main_quantizes(monkeypatch, tiny_model_files, tmp_path):
+    monkeypatch.setattr(export_model, "download", lambda *args: tiny_model_files)
+    output = tmp_path / "x.temb"
+    args = ["--output", str(output), "--quantize", "int8", "--group-size", "2"]
+    assert export_model.main(args) == 0
+    _, tensors = temb.read_temb(output)
+    scales = {t.name: t for t in tensors}["embeddings.word_embeddings.weight.scale"]
+    assert scales.shape == (9, 2)

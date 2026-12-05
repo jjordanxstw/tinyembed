@@ -9,6 +9,7 @@
 #define TINYEMBED_KERNELS_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 /* Dot product of two vectors of `n` floats, summed in order in single precision. */
 float te_dot(const float *a, const float *b, size_t n);
@@ -29,6 +30,17 @@ void te_linear(float *y, const float *x, const float *w, const float *bias, size
  */
 void te_linear_columns(float *y, const float *x, const float *w, const float *bias, size_t rows,
                        size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end);
+
+/*
+ * te_linear_columns with int8 weights: w[o][i] stands for
+ * w[o][i] * scales[o][i / group_size], where `scales` is out_dim x
+ * (in_dim / group_size) and group_size divides in_dim. Each output is
+ *   bias[o] + sum over groups g of scales[o][g] * (sum over i in g of x[r][i] * w[o][i])
+ * with the inner sums in single precision.
+ */
+void te_linear_q8_columns(float *y, const float *x, const int8_t *w, const float *scales,
+                          size_t group_size, const float *bias, size_t rows, size_t in_dim,
+                          size_t out_dim, size_t o_begin, size_t o_end);
 
 /* Adds `a` times `x` to `y`: y[i] += a * x[i] for i < n. */
 void te_axpy(float *y, float a, const float *x, size_t n);
@@ -72,6 +84,9 @@ typedef struct te_kernels {
     void (*linear_columns)(float *y, const float *x, const float *w, const float *bias, size_t rows,
                            size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end);
     void (*axpy)(float *y, float a, const float *x, size_t n);
+    void (*linear_q8_columns)(float *y, const float *x, const int8_t *w, const float *scales,
+                              size_t group_size, const float *bias, size_t rows, size_t in_dim,
+                              size_t out_dim, size_t o_begin, size_t o_end);
 } te_kernels;
 
 /* The scalar functions above, as a kernel set. */

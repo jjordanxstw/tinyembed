@@ -137,6 +137,10 @@ jobs:
           key: huggingface-multilingual-e5-small-${{ steps.model.outputs.revision }}
       - name: Export the model
         run: uv run --project tools --locked tools/export_model.py --output models/multilingual-e5-small.temb
+      - name: Export the int8 model
+        run: >-
+          uv run --project tools --locked tools/export_model.py --quantize int8
+          --output models/multilingual-e5-small-q8.temb
       - name: Configure
         run: cmake --preset asan -DCMAKE_C_COMPILER=clang -DTINYEMBED_REQUIRE_TEST_MODEL=ON
       - name: Build

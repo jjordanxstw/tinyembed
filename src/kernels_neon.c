@@ -97,7 +97,75 @@ static void axpy_neon(float *y, float a, const float *x, size_t n) {
     }
 }
 
-const te_kernels te_kernels_neon = {"neon", dot_neon, linear_columns_neon, axpy_neon};
+/*
+ * Int8 dot products of one row x with `count` (1 to 4) weight rows. Each
+ * output is summed the same way whatever `count` is: per group, two 4-wide
+ * FMA accumulators over the group's blocks of 8, added and scaled into a
+ * running 4-wide total with one more FMA; the horizontal sum comes last.
+ */
+static void dot_q8_neon(const float *x, const int8_t *const w[4], const float *const s[4],
+                        int count, size_t group_size, size_t n_groups, float out[4]) {
+    float32x4_t total[4];
+    for (int j = 0; j < 4; j++) {
+        total[j] = vdupq_n_f32(0.0f);
+    }
+    for (size_t g = 0; g < n_groups; g++) {
+        float32x4_t lo[4], hi[4];
+        for (int j = 0; j < 4; j++) {
+            lo[j] = vdupq_n_f32(0.0f);
+            hi[j] = vdupq_n_f32(0.0f);
+        }
+        for (size_t i = g * group_size; i < (g + 1) * group_size; i += 8) {
+            const float32x4_t x0 = vld1q_f32(x + i);
+            const float32x4_t x1 = vld1q_f32(x + i + 4);
+            for (int j = 0; j < count; j++) {
+                const int16x8_t q = vmovl_s8(vld1_s8(w[j] + i));
+                lo[j] = vfmaq_f32(lo[j], x0, vcvtq_f32_s32(vmovl_s16(vget_low_s16(q))));
+                hi[j] = vfmaq_f32(hi[j], x1, vcvtq_f32_s32(vmovl_s16(vget_high_s16(q))));
+            }
+        }
+        for (int j = 0; j < count; j++) {
+            total[j] = vfmaq_n_f32(total[j], vaddq_f32(lo[j], hi[j]), s[j][g]);
+        }
+    }
+    for (int j = 0; j < count; j++) {
+        out[j] = vaddvq_f32(total[j]);
+    }
+}
+
+static void linear_q8_columns_neon(float *y, const float *x, const int8_t *w, const float *scales,
+                                   size_t group_size, const float *bias, size_t rows, size_t in_dim,
+                                   size_t out_dim, size_t o_begin, size_t o_end) {
+    if (group_size % 8 != 0) {
+        te_linear_q8_columns(y, x, w, scales, group_size, bias, rows, in_dim, out_dim, o_begin,
+                             o_end);
+        return;
+    }
+    const size_t n_groups = in_dim / group_size;
+    for (size_t r = 0; r < rows; r++) {
+        const float *x_row = x + r * in_dim;
+        float *y_row = y + r * out_dim;
+        for (size_t o = o_begin; o < o_end; o += 4) {
+            const int count = o_end - o >= 4 ? 4 : (int)(o_end - o);
+            const int8_t *w4[4];
+            const float *s4[4];
+            for (int j = 0; j < 4; j++) {
+                size_t row = o + (size_t)(j < count ? j : 0);
+                w4[j] = w + row * in_dim;
+                s4[j] = scales + row * n_groups;
+            }
+            float sums[4];
+            dot_q8_neon(x_row, w4, s4, count, group_size, n_groups, sums);
+            for (int j = 0; j < count; j++) {
+                size_t out = o + (size_t)j;
+                y_row[out] = bias != NULL ? sums[j] + bias[out] : sums[j];
+            }
+        }
+    }
+}
+
+const te_kernels te_kernels_neon = {"neon", dot_neon, linear_columns_neon, axpy_neon,
+                                    linear_q8_columns_neon};
 
 #else
 /* ISO C does not allow an empty file. */

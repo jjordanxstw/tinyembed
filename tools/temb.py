@@ -1,4 +1,4 @@
-"""Reader and writer for the .temb weight format, version 1.
+"""Reader and writer for the .temb weight format, versions 1 and 2.
 
 The format is specified in docs/weight-format.md. This module only depends on
 NumPy, so it can be used by the exporter and by tests that need no download.
@@ -19,6 +19,9 @@ import numpy as np
 
 MAGIC = b"TEMB"
 VERSION = 1
+# Version 2 adds int8 weight tensors. A file without them is written as version 1.
+QUANTIZED_VERSION = 2
+SUPPORTED_VERSIONS = (VERSION, QUANTIZED_VERSION)
 HEADER_SIZE = 128
 ENTRY_SIZE = 104
 NAME_SIZE = 64
@@ -171,9 +174,10 @@ def write_temb(
         end = position + size
         position = _align(end)
 
+    quantized = any(dtype_of(array) == DType.I8 for _, array in tensors)
     header = _HEADER.pack(
         MAGIC,
-        VERSION,
+        QUANTIZED_VERSION if quantized else VERSION,
         end,
         HEADER_SIZE,
         len(tensors),
@@ -221,7 +225,7 @@ def read_temb(path: str | os.PathLike[str]) -> tuple[ModelConfig, list[TensorInf
             raise FormatError("truncated header")
         values = _HEADER.unpack(header)
         _, version, declared_size, table_offset, count = values[:5]
-        if version != VERSION:
+        if version not in SUPPORTED_VERSIONS:
             raise FormatError(f"unsupported version {version}")
         if declared_size != file_size:
             raise FormatError(f"header says {declared_size} bytes, file has {file_size}")

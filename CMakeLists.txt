@@ -26,6 +26,8 @@ option(TINYEMBED_SANITIZE_THREAD "Build with ThreadSanitizer" OFF)
 option(TINYEMBED_SIMD "Build SIMD kernels: AVX2 and FMA on x86-64, NEON on ARM64" ON)
 set(TINYEMBED_TEST_MODEL "${PROJECT_SOURCE_DIR}/models/multilingual-e5-small.temb" CACHE FILEPATH
     "Exported model for the tests that need real weights; they are skipped if it is missing")
+set(TINYEMBED_TEST_MODEL_INT8 "${PROJECT_SOURCE_DIR}/models/multilingual-e5-small-q8.temb" CACHE FILEPATH
+    "Exported int8 model (export_model.py --quantize int8) for the int8 tests; skipped if missing")
 option(TINYEMBED_REQUIRE_TEST_MODEL "Fail, instead of skipping, tests whose model is missing" OFF)
 
 include(GNUInstallDirs)

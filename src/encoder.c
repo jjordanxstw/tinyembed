@@ -67,8 +67,19 @@ static const char *const layer_tensor_names[N_LAYER_TENSORS] = {
     "output.LayerNorm.bias",
 };
 
+/*
+ * A weight tensor: f32, or, for matrices of a version 2 file, int8 where
+ * q8[r][c] stands for q8[r][c] * scales[r][c / group_size].
+ */
+typedef struct weight {
+    const float *f32; /* NULL when quantized */
+    const int8_t *q8;
+    const float *scales;
+    size_t group_size;
+} weight;
+
 typedef struct layer_weights {
-    const float *w[N_LAYER_TENSORS];
+    weight w[N_LAYER_TENSORS];
 } layer_weights;
 
 struct te_context {
@@ -76,7 +87,7 @@ struct te_context {
     const te_model_config *config;
     size_t max_tokens;
 
-    const float *word_embeddings;       /* vocab_size x hidden */
+    weight word_embeddings;             /* vocab_size x hidden, f32 or int8 */
     const float *position_embeddings;   /* max_positions x hidden */
     const float *token_type_embeddings; /* type_vocab_size x hidden; only row 0 is used */
     const float *embedding_norm_weight, *embedding_norm_bias;
@@ -159,25 +170,50 @@ static void layout(te_context *ctx, arena *a) {
 
 /* ---- Weights ---------------------------------------------------------------- */
 
-/* Finds an f32 tensor; the loader has already checked its shape. */
-static const float *weight(const te_model *model, const char *name) {
+/*
+ * Finds a weight, f32 or int8 with its "<name>.scale" tensor. The loader has
+ * already checked shapes, dtypes and scales; this only resolves pointers.
+ */
+static te_status find_weight(const te_model *model, const char *name, weight *out) {
     const te_tensor *t = NULL;
-    if (te_model_find_tensor(model, name, &t) != TE_OK || t->dtype != TE_DTYPE_F32) {
-        return NULL;
+    memset(out, 0, sizeof *out);
+    if (te_model_find_tensor(model, name, &t) != TE_OK) {
+        return TE_ERR_BAD_MODEL;
     }
-    return t->data;
+    if (t->dtype == TE_DTYPE_F32) {
+        out->f32 = t->data;
+        return TE_OK;
+    }
+    char scale_name[96];
+    const te_tensor *scales = NULL;
+    snprintf(scale_name, sizeof scale_name, "%s.scale", name);
+    if (t->dtype != TE_DTYPE_I8 || t->n_dims != 2 ||
+        te_model_find_tensor(model, scale_name, &scales) != TE_OK || scales->n_dims != 2) {
+        return TE_ERR_BAD_MODEL;
+    }
+    out->q8 = t->data;
+    out->scales = scales->data;
+    out->group_size = t->shape[1] / scales->shape[1];
+    return TE_OK;
+}
+
+/* Finds an f32 vector or matrix that is never quantized. */
+static const float *f32_weight(const te_model *model, const char *name) {
+    weight w;
+    return find_weight(model, name, &w) == TE_OK ? w.f32 : NULL;
 }
 
 static te_status find_weights(te_context *ctx) {
     const te_model *m = ctx->model;
-    ctx->word_embeddings = weight(m, "embeddings.word_embeddings.weight");
-    ctx->position_embeddings = weight(m, "embeddings.position_embeddings.weight");
-    ctx->token_type_embeddings = weight(m, "embeddings.token_type_embeddings.weight");
-    ctx->embedding_norm_weight = weight(m, "embeddings.LayerNorm.weight");
-    ctx->embedding_norm_bias = weight(m, "embeddings.LayerNorm.bias");
-    if (ctx->word_embeddings == NULL || ctx->position_embeddings == NULL ||
-        ctx->token_type_embeddings == NULL || ctx->embedding_norm_weight == NULL ||
-        ctx->embedding_norm_bias == NULL) {
+    if (find_weight(m, "embeddings.word_embeddings.weight", &ctx->word_embeddings) != TE_OK) {
+        return TE_ERR_BAD_MODEL;
+    }
+    ctx->position_embeddings = f32_weight(m, "embeddings.position_embeddings.weight");
+    ctx->token_type_embeddings = f32_weight(m, "embeddings.token_type_embeddings.weight");
+    ctx->embedding_norm_weight = f32_weight(m, "embeddings.LayerNorm.weight");
+    ctx->embedding_norm_bias = f32_weight(m, "embeddings.LayerNorm.bias");
+    if (ctx->position_embeddings == NULL || ctx->token_type_embeddings == NULL ||
+        ctx->embedding_norm_weight == NULL || ctx->embedding_norm_bias == NULL) {
         return TE_ERR_BAD_MODEL;
     }
 
@@ -186,8 +222,7 @@ static te_status find_weights(te_context *ctx) {
             char name[96];
             snprintf(name, sizeof name, "encoder.layer.%lu.%s", (unsigned long)i,
                      layer_tensor_names[j]);
-            ctx->layers[i].w[j] = weight(m, name);
-            if (ctx->layers[i].w[j] == NULL) {
+            if (find_weight(m, name, &ctx->layers[i].w[j]) != TE_OK) {
                 return TE_ERR_BAD_MODEL;
             }
         }
@@ -327,19 +362,26 @@ static void parallel(te_context *ctx, te_task_fn fn, void *arg, size_t n_items) 
 typedef struct linear_job {
     const te_kernels *kernels;
     float *y;
-    const float *x, *w, *bias;
+    const float *x;
+    const weight *w;
+    const float *bias;
     size_t rows, in_dim, out_dim;
 } linear_job;
 
 static void linear_task(void *arg, size_t begin, size_t end, size_t thread) {
     const linear_job *j = arg;
     (void)thread;
-    j->kernels->linear_columns(j->y, j->x, j->w, j->bias, j->rows, j->in_dim, j->out_dim, begin,
-                               end);
+    if (j->w->q8 != NULL) {
+        j->kernels->linear_q8_columns(j->y, j->x, j->w->q8, j->w->scales, j->w->group_size, j->bias,
+                                      j->rows, j->in_dim, j->out_dim, begin, end);
+    } else {
+        j->kernels->linear_columns(j->y, j->x, j->w->f32, j->bias, j->rows, j->in_dim, j->out_dim,
+                                   begin, end);
+    }
 }
 
 /* y = x W^T + bias, with the output columns split across threads. */
-static void linear(te_context *ctx, float *y, const float *x, const float *w, const float *bias,
+static void linear(te_context *ctx, float *y, const float *x, const weight *w, const float *bias,
                    size_t rows, size_t in_dim, size_t out_dim) {
     linear_job job = {ctx->kernels, y, x, w, bias, rows, in_dim, out_dim};
     parallel(ctx, linear_task, &job, out_dim);
@@ -391,13 +433,22 @@ static void embed(te_context *ctx, const int32_t *ids, const size_t *lengths, si
     size_t t = 0;
     for (size_t s = 0; s < n_seqs; s++) {
         for (size_t i = 0; i < lengths[s]; i++, t++) {
-            const float *word = ctx->word_embeddings + (size_t)ids[t] * h;
+            const weight *words = &ctx->word_embeddings;
             const float *position =
                 ctx->position_embeddings + (ctx->config->position_offset + i) * h;
             float *out = ctx->hidden + t * h;
+            if (words->q8 != NULL) {
+                const int8_t *q = words->q8 + (size_t)ids[t] * h;
+                const float *scales = words->scales + (size_t)ids[t] * (h / words->group_size);
+                for (size_t d = 0; d < h; d++) {
+                    out[d] = (float)q[d] * scales[d / words->group_size];
+                }
+            } else {
+                memcpy(out, words->f32 + (size_t)ids[t] * h, h * sizeof *out);
+            }
             for (size_t d = 0; d < h; d++) {
                 /* The order of Hugging Face's BertEmbeddings: (word + token type) + position. */
-                out[d] = (word[d] + token_type[d]) + position[d];
+                out[d] = (out[d] + token_type[d]) + position[d];
             }
         }
     }
@@ -452,27 +503,28 @@ static void attend(te_context *ctx, size_t n_tokens) {
 static void encoder_block(te_context *ctx, const layer_weights *layer, size_t n_tokens) {
     const size_t h = ctx->config->hidden_size;
     const size_t inter = ctx->config->intermediate_size;
-    const float *const *w = layer->w;
+    const weight *w = layer->w;
 
-    linear(ctx, ctx->query, ctx->hidden, w[QUERY_WEIGHT], w[QUERY_BIAS], n_tokens, h, h);
-    linear(ctx, ctx->key, ctx->hidden, w[KEY_WEIGHT], w[KEY_BIAS], n_tokens, h, h);
-    linear(ctx, ctx->value, ctx->hidden, w[VALUE_WEIGHT], w[VALUE_BIAS], n_tokens, h, h);
+    linear(ctx, ctx->query, ctx->hidden, &w[QUERY_WEIGHT], w[QUERY_BIAS].f32, n_tokens, h, h);
+    linear(ctx, ctx->key, ctx->hidden, &w[KEY_WEIGHT], w[KEY_BIAS].f32, n_tokens, h, h);
+    linear(ctx, ctx->value, ctx->hidden, &w[VALUE_WEIGHT], w[VALUE_BIAS].f32, n_tokens, h, h);
     attend(ctx, n_tokens);
 
     /* residual = LayerNorm(attention Wo^T + bo + hidden) */
-    linear(ctx, ctx->residual, ctx->attention, w[ATTENTION_OUTPUT_WEIGHT], w[ATTENTION_OUTPUT_BIAS],
-           n_tokens, h, h);
-    add_norm(ctx, ctx->residual, ctx->hidden, w[ATTENTION_NORM_WEIGHT], w[ATTENTION_NORM_BIAS],
-             n_tokens);
+    linear(ctx, ctx->residual, ctx->attention, &w[ATTENTION_OUTPUT_WEIGHT],
+           w[ATTENTION_OUTPUT_BIAS].f32, n_tokens, h, h);
+    add_norm(ctx, ctx->residual, ctx->hidden, w[ATTENTION_NORM_WEIGHT].f32,
+             w[ATTENTION_NORM_BIAS].f32, n_tokens);
 
     /* hidden = LayerNorm(GELU(residual W1^T + b1) W2^T + b2 + residual) */
-    linear(ctx, ctx->intermediate, ctx->residual, w[INTERMEDIATE_WEIGHT], w[INTERMEDIATE_BIAS],
+    linear(ctx, ctx->intermediate, ctx->residual, &w[INTERMEDIATE_WEIGHT], w[INTERMEDIATE_BIAS].f32,
            n_tokens, h, inter);
     gelu_job gelu = {ctx->intermediate, inter};
     parallel(ctx, gelu_task, &gelu, n_tokens);
-    linear(ctx, ctx->hidden, ctx->intermediate, w[OUTPUT_WEIGHT], w[OUTPUT_BIAS], n_tokens, inter,
-           h);
-    add_norm(ctx, ctx->hidden, ctx->residual, w[OUTPUT_NORM_WEIGHT], w[OUTPUT_NORM_BIAS], n_tokens);
+    linear(ctx, ctx->hidden, ctx->intermediate, &w[OUTPUT_WEIGHT], w[OUTPUT_BIAS].f32, n_tokens,
+           inter, h);
+    add_norm(ctx, ctx->hidden, ctx->residual, w[OUTPUT_NORM_WEIGHT].f32, w[OUTPUT_NORM_BIAS].f32,
+             n_tokens);
 }
 
 /*
