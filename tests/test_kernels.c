@@ -225,6 +225,50 @@ static void check_kernel_set(const te_kernels *k) {
     }
 }
 
+/* Int8 matrix multiply: SIMD matches scalar within rounding, and splits do not change outputs. */
+static void check_q8(const te_kernels *k) {
+    enum { IN = 48, OUT = 7 };
+    static float x[ROWS * IN], scales[OUT * IN], bias[OUT];
+    static int8_t w[OUT * IN];
+    for (size_t i = 0; i < ROWS * IN; i++) {
+        x[i] = uniform();
+    }
+    for (size_t i = 0; i < OUT * IN; i++) {
+        w[i] = (int8_t)(uniform() * 127.0f);
+    }
+    for (size_t o = 0; o < OUT; o++) {
+        bias[o] = uniform();
+    }
+    /* Groups of 4 use the scalar code in every kernel set; 8, 16 and 48 the SIMD code. */
+    const size_t group_sizes[] = {4, 8, 16, 48};
+    for (size_t g = 0; g < sizeof group_sizes / sizeof group_sizes[0]; g++) {
+        const size_t group = group_sizes[g];
+        for (size_t i = 0; i < OUT * (IN / group); i++) {
+            scales[i] = 0.01f * (uniform() + 1.0f);
+        }
+        float whole[ROWS * OUT], parts[ROWS * OUT], scalar[ROWS * OUT];
+        k->linear_q8_columns(whole, x, w, scales, group, bias, ROWS, IN, OUT, 0, OUT);
+        k->linear_q8_columns(parts, x, w, scales, group, bias, ROWS, IN, OUT, 0, 2);
+        k->linear_q8_columns(parts, x, w, scales, group, bias, ROWS, IN, OUT, 2, 3);
+        k->linear_q8_columns(parts, x, w, scales, group, bias, ROWS, IN, OUT, 3, OUT);
+        te_linear_q8_columns(scalar, x, w, scales, group, bias, ROWS, IN, OUT, 0, OUT);
+        CHECK(memcmp(whole, parts, sizeof whole) == 0);
+        for (size_t i = 0; i < ROWS * OUT; i++) {
+            CHECK_NEAR(whole[i], scalar[i], 1e-5);
+        }
+    }
+
+    /* By hand: x = (1, 2, -1, 0.5), w = (2, -3, 4, 10) in two groups with scales 0.5 and 0.25:
+     * 0.5 * (2 - 6) + 0.25 * (-4 + 5) + bias 1 = -0.75. */
+    const float x2[] = {1.0f, 2.0f, -1.0f, 0.5f};
+    const int8_t w2[] = {2, -3, 4, 10};
+    const float s2[] = {0.5f, 0.25f};
+    const float b2[] = {1.0f};
+    float y2 = 0.0f;
+    k->linear_q8_columns(&y2, x2, w2, s2, 2, b2, 1, 4, 1, 0, 1);
+    CHECK_NEAR(y2, -0.75, 0.0);
+}
+
 static void test_simd(void) {
     int tested = 0;
 #if defined(TE_KERNELS_AVX2)
@@ -238,6 +282,15 @@ static void test_simd(void) {
     tested = 1;
 #endif
     check_kernel_set(&te_kernels_scalar);
+    check_q8(&te_kernels_scalar);
+#if defined(TE_KERNELS_AVX2)
+    if (te_cpu_has_avx2()) {
+        check_q8(&te_kernels_avx2);
+    }
+#endif
+#if defined(TE_KERNELS_NEON)
+    check_q8(&te_kernels_neon);
+#endif
     printf("SIMD kernels %s; selected: %s\n", tested ? "tested" : "not available",
            te_kernels_select()->name);
 }

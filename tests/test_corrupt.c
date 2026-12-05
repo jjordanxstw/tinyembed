@@ -2,6 +2,7 @@
  * Corrupts the fixture model one field at a time and checks that the loader
  * rejects it with the right status, without reading outside the image.
  */
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -406,6 +407,91 @@ static void test_every_byte(void) {
     fixture_free(&f);
 }
 
+/* Loads `f` after changing the f32 at element `element` of tensor `name`. */
+static te_status with_tensor_f32(const fixture *f, const char *name, size_t element, float value) {
+    fixture copy;
+    long index = fixture_find_entry(f, name);
+    CHECK(index >= 0);
+    if (index < 0 || fixture_copy(&copy, f, f->size) != 0) {
+        return TE_ERR_OUT_OF_MEMORY;
+    }
+    const unsigned char *entry = copy.data + fixture_entry_offset(&copy, (size_t)index);
+    fx_put_f32(copy.data + (size_t)fx_get_u64(entry + FX_ENT_OFFSET) + 4 * element, value);
+    te_status status = load_prefix(&copy, copy.size);
+    fixture_free(&copy);
+    return status;
+}
+
+/* Loads `f` after changing a u32 field of the tensor table entry `name`. */
+static te_status with_entry_u32(const fixture *f, const char *name, size_t field, uint32_t value) {
+    fixture copy;
+    long index = fixture_find_entry(f, name);
+    CHECK(index >= 0);
+    if (index < 0 || fixture_copy(&copy, f, f->size) != 0) {
+        return TE_ERR_OUT_OF_MEMORY;
+    }
+    fx_put_u32(copy.data + fixture_entry_offset(&copy, (size_t)index) + field, value);
+    te_status status = load_prefix(&copy, copy.size);
+    fixture_free(&copy);
+    return status;
+}
+
+/* Int8 weights need format version 2 and a valid scale tensor. */
+static void test_quantized_weights(void) {
+    static const char weight[] = "encoder.layer.0.attention.self.query.weight";
+    static const char scale[] = "encoder.layer.0.attention.self.query.weight.scale";
+    fixture q8;
+    fixture_options options = {NULL, 4};
+    if (fixture_build_with(&q8, &options) != 0) {
+        FAIL("out of memory");
+        return;
+    }
+    CHECK_EQ_INT(load_prefix(&q8, q8.size), TE_OK);
+
+    fixture old;
+    if (fixture_copy(&old, &q8, q8.size) == 0) {
+        fx_put_u32(old.data + FX_HDR_VERSION, 1);
+        CHECK_EQ_INT(load_prefix(&old, old.size), TE_ERR_BAD_MODEL);
+        fixture_free(&old);
+    }
+
+    /* A missing scale tensor (renamed), one of the wrong type, or a group count that does not
+     * divide the columns. */
+    long index = fixture_find_entry(&q8, scale);
+    if (index >= 0) {
+        fixture renamed;
+        if (fixture_copy(&renamed, &q8, q8.size) == 0) {
+            renamed.data[fixture_entry_offset(&renamed, (size_t)index) + sizeof scale - 2] = 'x';
+            CHECK_EQ_INT(load_prefix(&renamed, renamed.size), TE_ERR_BAD_MODEL);
+            fixture_free(&renamed);
+        }
+    }
+    CHECK_EQ_INT(with_entry_u32(&q8, scale, FX_ENT_DTYPE, TE_DTYPE_I32), TE_ERR_BAD_MODEL);
+    /* output.dense.weight is 8 x 16 with 4 groups; 3 groups is smaller but does not divide 16. */
+    long output_scale = fixture_find_entry(&q8, "encoder.layer.0.output.dense.weight.scale");
+    fixture shape;
+    CHECK(output_scale >= 0);
+    if (output_scale >= 0 && fixture_copy(&shape, &q8, q8.size) == 0) {
+        unsigned char *entry = shape.data + fixture_entry_offset(&shape, (size_t)output_scale);
+        fx_put_u32(entry + FX_ENT_SHAPE + 4, 3);
+        fx_put_u64(entry + FX_ENT_SIZE, (uint64_t)FX_HIDDEN_SIZE * 3 * 4);
+        CHECK_EQ_INT(load_prefix(&shape, shape.size), TE_ERR_BAD_MODEL);
+        fixture_free(&shape);
+    }
+
+    /* Scales must be finite and not negative. */
+    CHECK_EQ_INT(with_tensor_f32(&q8, scale, 1, -0.5f), TE_ERR_BAD_MODEL);
+    CHECK_EQ_INT(with_tensor_f32(&q8, scale, 1, (float)INFINITY), TE_ERR_BAD_MODEL);
+    CHECK_EQ_INT(with_tensor_f32(&q8, scale, 1, 0.0f), TE_OK);
+
+    /* Vectors and the position embeddings are never int8. */
+    CHECK_EQ_INT(
+        with_entry_u32(&q8, "encoder.layer.0.attention.self.query.bias", FX_ENT_DTYPE, TE_DTYPE_I8),
+        TE_ERR_BAD_TENSOR);
+    CHECK_EQ_INT(with_entry_u32(&q8, weight, FX_ENT_DTYPE, TE_DTYPE_U8), TE_ERR_BAD_MODEL);
+    fixture_free(&q8);
+}
+
 int main(void) {
     if (fixture_build(&valid) != 0) {
         return 1;
@@ -422,6 +508,7 @@ int main(void) {
     test_tensor_offsets();
     test_tokenizer_data();
     test_normalization_map();
+    test_quantized_weights();
     test_every_byte();
     fixture_free(&valid);
     return TEST_EXIT_CODE();
