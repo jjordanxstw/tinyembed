@@ -9,9 +9,10 @@
  * - the final embeddings, computed in one batch, by maximum absolute
  *   difference and cosine similarity.
  *
- * The tolerances are explained in docs/forward-pass.md.
+ * The tolerances are explained in docs/forward-pass.md, and for int8 models
+ * (--int8) in docs/performance.md.
  *
- * usage: test_forward_model REFERENCE MODEL [--require]
+ * usage: test_forward_model REFERENCE MODEL [--require] [--int8]
  *
  * If MODEL does not exist the test is skipped (exit code 77), unless
  * --require is given, as in CI, where a missing model is a failure.
@@ -28,16 +29,26 @@
 
 #define SKIP_EXIT_CODE 77
 
+typedef struct tolerances {
+    double layer_value; /* sketched hidden-state values: absolute difference */
+    double layer_norm;  /* token norms: difference relative to the reference */
+    double embedding;   /* embedding values: absolute difference */
+    double min_cosine;  /* embeddings: cosine similarity */
+} tolerances;
+
 /*
- * Tolerances, about 30 times the largest differences measured with GCC on
- * x86-64 (docs/forward-pass.md), to leave room for other compilers and math
+ * f32: about 30 times the largest differences measured with GCC on x86-64
+ * (docs/forward-pass.md), to leave room for other compilers and math
  * libraries. Hidden-state values are below 10 in magnitude, embedding values
  * below 1.
  */
-#define LAYER_VALUE_TOL 5e-5 /* sketched hidden-state values: absolute difference */
-#define LAYER_NORM_TOL 1e-5  /* token norms: difference relative to the reference */
-#define EMBEDDING_TOL 5e-6   /* embedding values: absolute difference */
-#define MIN_COSINE 0.999999  /* embeddings: cosine similarity */
+static const tolerances f32_tolerances = {5e-5, 1e-5, 5e-6, 0.999999};
+
+/*
+ * int8 weights against the f32 PyTorch model: about 5 times the measured
+ * quantization error (docs/performance.md).
+ */
+static const tolerances int8_tolerances = {0.1, 0.03, 0.02, 0.999};
 
 #define MAX_CASES 16
 #define MAX_DIMS 16
@@ -265,7 +276,8 @@ static double check_embedding(const float *got, const ref_case *c, double *max_e
     return dot / sqrt(got_squares * want_squares);
 }
 
-static void run(const te_model *model, te_context *ctx, const reference *ref) {
+static void run(const te_model *model, te_context *ctx, const reference *ref,
+                const tolerances *tol) {
     const te_model_config *config = te_model_get_config(model);
     const size_t h = config->hidden_size;
     const size_t max_tokens = te_context_max_tokens(ctx);
@@ -291,8 +303,8 @@ static void run(const te_model *model, te_context *ctx, const reference *ref) {
     for (size_t l = 0; l < n_states && l < 64; l++) {
         printf("  layer %2lu  values %.2e  norms %.2e (relative)\n", (unsigned long)l,
                errors[l].value, errors[l].norm);
-        CHECK(errors[l].value <= LAYER_VALUE_TOL);
-        CHECK(errors[l].norm <= LAYER_NORM_TOL);
+        CHECK(errors[l].value <= tol->layer_value);
+        CHECK(errors[l].norm <= tol->layer_norm);
     }
 
     /* Embeddings: all texts in one batch, which packs them into several passes. */
@@ -315,8 +327,8 @@ static void run(const te_model *model, te_context *ctx, const reference *ref) {
         double cosine = check_embedding(embeddings + i * h, &ref->cases[i], &max_error);
         printf("  case %lu  %3lu tokens  max difference %.2e  cosine similarity 1 - %.1e\n",
                (unsigned long)i, (unsigned long)ref->cases[i].n_ids, max_error, 1.0 - cosine);
-        CHECK(max_error <= EMBEDDING_TOL);
-        CHECK(cosine >= MIN_COSINE);
+        CHECK(max_error <= tol->embedding);
+        CHECK(cosine >= tol->min_cosine);
     }
 
     /* te_embed on one thread gives the same values as the batch on all threads. */
@@ -332,13 +344,23 @@ static void run(const te_model *model, te_context *ctx, const reference *ref) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 3 || argc > 4 || (argc == 4 && strcmp(argv[3], "--require") != 0)) {
-        fprintf(stderr, "usage: test_forward_model REFERENCE MODEL [--require]\n");
+    int required = 0;
+    const tolerances *tol = &f32_tolerances;
+    for (int i = 3; i < argc; i++) {
+        if (strcmp(argv[i], "--require") == 0) {
+            required = 1;
+        } else if (strcmp(argv[i], "--int8") == 0) {
+            tol = &int8_tolerances;
+        } else {
+            argc = 0;
+        }
+    }
+    if (argc < 3) {
+        fprintf(stderr, "usage: test_forward_model REFERENCE MODEL [--require] [--int8]\n");
         return 2;
     }
     const char *reference_path = argv[1];
     const char *model_path = argv[2];
-    int required = argc == 4;
 
     FILE *probe = fopen(model_path, "rb");
     if (probe == NULL) {
@@ -365,7 +387,7 @@ int main(int argc, char **argv) {
     CHECK_EQ_INT(te_context_set_threads(ctx, 0), TE_OK);
     if (te_test_failures == 0) {
         printf("kernels: %s\n", te_context_kernels(ctx));
-        run(model, ctx, &ref);
+        run(model, ctx, &ref, tol);
     }
     te_context_free(ctx);
     te_model_free(model);

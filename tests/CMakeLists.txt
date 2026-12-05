@@ -66,6 +66,12 @@ add_test(NAME forward_model_scalar COMMAND test_forward_model
 set_tests_properties(forward_model_scalar PROPERTIES SKIP_RETURN_CODE 77
     ENVIRONMENT TINYEMBED_SIMD=0)
 
+# The int8 model against the same PyTorch reference, with the tolerances of quantization.
+add_test(NAME forward_model_int8 COMMAND test_forward_model
+    "${CMAKE_CURRENT_SOURCE_DIR}/data/forward_reference.txt" "${TINYEMBED_TEST_MODEL_INT8}"
+    ${require_model} --int8)
+set_tests_properties(forward_model_int8 PROPERTIES SKIP_RETURN_CODE 77)
+
 if(TARGET tinyembed-cli)
     add_test(NAME cli_version COMMAND tinyembed-cli --version)
     set_tests_properties(cli_version PROPERTIES
