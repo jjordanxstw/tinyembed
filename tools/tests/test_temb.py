@@ -139,7 +139,7 @@ def corrupt(path, offset: int, data: bytes) -> None:
     ("offset", "data", "message"),
     [
         (0, b"TEMX", "bad magic"),
-        (4, struct.pack("<I", 2), "unsupported version"),
+        (4, struct.pack("<I", 3), "unsupported version"),
         (8, struct.pack("<Q", 1), "header says"),
         (24, struct.pack("<I", 0), "tensor table"),
         (128 + 64, struct.pack("<Q", 4544 + 4), "invalid offset"),

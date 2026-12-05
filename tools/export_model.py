@@ -3,6 +3,8 @@
 Usage (from the repository root):
 
     uv run --project tools tools/export_model.py --output models/multilingual-e5-small.temb
+    uv run --project tools tools/export_model.py --quantize int8 \
+        --output models/multilingual-e5-small-q8.temb
 
 The model files are downloaded from the Hugging Face Hub at a pinned revision
 (public models need no token) and cached by huggingface_hub. The output
@@ -54,6 +56,9 @@ LAYER_TENSORS = (
 
 # Prefixes that some checkpoints put before the BertModel parameter names.
 NAME_PREFIXES = ("", "bert.", "model.")
+
+# Columns that share one int8 scale, unless --group-size says otherwise.
+DEFAULT_GROUP_SIZE = 64
 
 
 class ExportError(Exception):
@@ -115,6 +120,54 @@ class Safetensors:
             # bfloat16 is the upper half of a float32.
             return (array.astype("<u4") << 16).view("<f4")
         return array.astype("<f4", copy=False)
+
+
+def is_quantizable(name: str, array: np.ndarray) -> bool:
+    """Whether a tensor is stored as int8 in a quantized export.
+
+    These are the word embeddings and the matrices of the encoder blocks. The
+    position and token type embeddings, biases and layer norms stay float32.
+    """
+    return array.ndim == 2 and (
+        name == "embeddings.word_embeddings.weight" or name.startswith("encoder.layer.")
+    )
+
+
+def quantize(array: np.ndarray, group_size: int) -> tuple[np.ndarray, np.ndarray]:
+    """Quantizes a float32 matrix to int8 with one scale per group of columns.
+
+    Each group of `group_size` columns in a row gets the scale max(|w|) / 127,
+    and each value becomes round(w / scale), rounding ties to even, so that it
+    stands for q * scale. A group of zeros gets scale 0. Returns the int8
+    values (same shape) and the float32 scales (rows x columns / group_size).
+    The arithmetic is float32, like the C test fixture's.
+    """
+    rows, cols = array.shape
+    if group_size <= 0 or cols % group_size:
+        raise ExportError(f"group size {group_size} does not divide {cols} columns")
+    groups = np.asarray(array, dtype="<f4").reshape(rows, cols // group_size, group_size)
+    scales = np.abs(groups).max(axis=2) / np.float32(127)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        q = np.where(scales[..., None] > 0, np.round(groups / scales[..., None]), 0)
+    q = np.clip(q, -127, 127).astype(np.int8)
+    return q.reshape(rows, cols), scales.astype("<f4")
+
+
+def quantize_tensors(
+    tensors: list[tuple[str, np.ndarray]], group_size: int
+) -> list[tuple[str, np.ndarray]]:
+    """Replaces each quantizable tensor by its int8 values, followed by "<name>.scale"."""
+    out = []
+    for name, array in tensors:
+        if not is_quantizable(name, array):
+            out.append((name, array))
+            continue
+        try:
+            q, scales = quantize(array, group_size)
+        except ExportError as error:
+            raise ExportError(f"tensor {name}: {error}") from error
+        out += [(name, q), (f"{name}.scale", scales)]
+    return out
 
 
 def model_config(
@@ -290,8 +343,12 @@ def download(repo: str, revision: str, cache_dir: str | None) -> dict[str, str]:
     return files
 
 
-def export(files: dict[str, str], output: Path) -> int:
-    """Converts downloaded model files to a .temb file. Returns its size."""
+def export(files: dict[str, str], output: Path, group_size: int = 0) -> int:
+    """Converts downloaded model files to a .temb file. Returns its size.
+
+    With a group size, the word embeddings and encoder matrices are quantized
+    to int8 (see quantize), which makes a version 2 file.
+    """
     with open(files["config.json"], encoding="utf-8") as f:
         hf_config = json.load(f)
     tokenizer_class = hf_config.get("tokenizer_class", "")
@@ -307,6 +364,8 @@ def export(files: dict[str, str], output: Path) -> int:
     )
     weights = Safetensors(files["model.safetensors"])
     tensors = bert_tensors(weights, config)
+    if group_size:
+        tensors = quantize_tensors(tensors, group_size)
     tensors += tokenizer_tensors(vocab, sp.normalizer_spec.precompiled_charsmap)
 
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -323,11 +382,22 @@ def main(argv: list[str] | None = None) -> int:
         "--output", type=Path, required=True, help="path of the .temb file to write"
     )
     parser.add_argument("--cache-dir", help="huggingface_hub cache directory")
+    parser.add_argument(
+        "--quantize",
+        choices=["int8"],
+        help="store the word embeddings and encoder matrices as int8 (format version 2)",
+    )
+    parser.add_argument(
+        "--group-size",
+        type=int,
+        default=DEFAULT_GROUP_SIZE,
+        help=f"columns per int8 scale (default {DEFAULT_GROUP_SIZE})",
+    )
     args = parser.parse_args(argv)
 
     try:
         files = download(args.model, args.revision, args.cache_dir)
-        size = export(files, args.output)
+        size = export(files, args.output, args.group_size if args.quantize else 0)
     except (ExportError, temb.FormatError, spm_model.DecodeError) as error:
         print(f"export_model: {error}", file=sys.stderr)
         return 1
