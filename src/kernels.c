@@ -16,16 +16,21 @@ float te_dot(const float *a, const float *b, size_t n) {
     return sum;
 }
 
-void te_linear(float *y, const float *x, const float *w, const float *bias, size_t rows,
-               size_t in_dim, size_t out_dim) {
+void te_linear_columns(float *y, const float *x, const float *w, const float *bias, size_t rows,
+                       size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end) {
     for (size_t r = 0; r < rows; r++) {
         const float *x_row = x + r * in_dim;
         float *y_row = y + r * out_dim;
-        for (size_t o = 0; o < out_dim; o++) {
+        for (size_t o = o_begin; o < o_end; o++) {
             float sum = te_dot(x_row, w + o * in_dim, in_dim);
             y_row[o] = bias != NULL ? sum + bias[o] : sum;
         }
     }
+}
+
+void te_linear(float *y, const float *x, const float *w, const float *bias, size_t rows,
+               size_t in_dim, size_t out_dim) {
+    te_linear_columns(y, x, w, bias, rows, in_dim, out_dim, 0, out_dim);
 }
 
 void te_axpy(float *y, float a, const float *x, size_t n) {

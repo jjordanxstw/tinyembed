@@ -351,6 +351,53 @@ static void test_position_offset(void) {
     fixture_free(&shifted);
 }
 
+/* Runs a batch and every hidden state with `n_threads`, into `batch` and `states`. */
+static void run_with_threads(te_context *c, size_t n_threads, float *batch, float *states) {
+    static const char *const texts[] = {"hello world", "", "hole", "hello hello hello", "world"};
+    size_t sizes[COUNT(texts)];
+    for (size_t i = 0; i < COUNT(texts); i++) {
+        sizes[i] = strlen(texts[i]);
+    }
+    const int32_t ids[] = {0, 7, 8, 9, 9, 10, 15, 3, 1, 11, 6, 2};
+    CHECK_EQ_INT(te_context_set_threads(c, n_threads), TE_OK);
+    CHECK_EQ_INT(te_context_threads(c), n_threads);
+    CHECK_EQ_INT(te_embed_batch(c, texts, sizes, COUNT(texts), batch, COUNT(texts) * H), TE_OK);
+    CHECK_EQ_INT(te_hidden_states(c, ids, COUNT(ids), states, N_HIDDEN_STATES * COUNT(ids) * H),
+                 TE_OK);
+}
+
+/* Any number of threads gives the same results, bit for bit. */
+static void test_threads(void) {
+    enum { BATCH = 5 * H, STATES = N_HIDDEN_STATES * 12 * H };
+    static float batch_one[BATCH], batch_many[BATCH], states_one[STATES], states_many[STATES];
+    te_context *c = NULL;
+    CHECK_EQ_INT(te_context_create(model, 0, &c), TE_OK);
+    if (c == NULL) {
+        return;
+    }
+    CHECK_EQ_INT(te_context_threads(c), 1);
+    run_with_threads(c, 1, batch_one, states_one);
+    /* 2 threads; 3 and 7, which do not divide the work evenly; 64, more than there are items. */
+    const size_t counts[] = {2, 3, 7, 64};
+    for (size_t i = 0; i < COUNT(counts); i++) {
+        run_with_threads(c, counts[i], batch_many, states_many);
+        CHECK(memcmp(batch_one, batch_many, sizeof batch_one) == 0);
+        CHECK(memcmp(states_one, states_many, sizeof states_one) == 0);
+    }
+
+    /* 0 means one thread per CPU; the same count again keeps the threads. */
+    CHECK_EQ_INT(te_context_set_threads(c, 0), TE_OK);
+    CHECK(te_context_threads(c) >= 1 && te_context_threads(c) <= TE_MAX_THREADS);
+    CHECK_EQ_INT(te_context_set_threads(c, te_context_threads(c)), TE_OK);
+    CHECK_EQ_INT(te_context_set_threads(c, TE_MAX_THREADS + 1), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_context_set_threads(NULL, 1), TE_ERR_INVALID_ARGUMENT);
+    CHECK_EQ_INT(te_context_threads(NULL), 0);
+
+    /* A context freed while its threads wait for work stops them. */
+    CHECK_EQ_INT(te_context_set_threads(c, 3), TE_OK);
+    te_context_free(c);
+}
+
 static void test_context_arguments(void) {
     te_context *c = (te_context *)&image; /* a sentinel that must be overwritten */
     CHECK_EQ_INT(te_context_create(NULL, 0, &c), TE_ERR_INVALID_ARGUMENT);
@@ -429,6 +476,7 @@ int main(void) {
         test_context_arguments();
         test_embed_arguments();
         test_hidden_states_arguments();
+        test_threads();
     }
     te_context_free(ctx);
     te_model_free(model);

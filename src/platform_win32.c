@@ -7,6 +7,7 @@
 #endif
 #include <windows.h>
 
+#include <process.h>
 #include <stdlib.h>
 
 #include "platform.h"
@@ -95,4 +96,93 @@ void te_unmap_file(te_mapped_file *file) {
     }
     file->data = NULL;
     file->size = 0;
+}
+
+struct te_mutex {
+    SRWLOCK lock;
+};
+
+te_mutex *te_mutex_create(void) {
+    te_mutex *m = malloc(sizeof *m);
+    if (m != NULL) {
+        InitializeSRWLock(&m->lock);
+    }
+    return m;
+}
+
+void te_mutex_free(te_mutex *mutex) {
+    free(mutex); /* an SRW lock needs no cleanup */
+}
+
+void te_mutex_lock(te_mutex *mutex) {
+    AcquireSRWLockExclusive(&mutex->lock);
+}
+
+void te_mutex_unlock(te_mutex *mutex) {
+    ReleaseSRWLockExclusive(&mutex->lock);
+}
+
+struct te_cond {
+    CONDITION_VARIABLE cond;
+};
+
+te_cond *te_cond_create(void) {
+    te_cond *c = malloc(sizeof *c);
+    if (c != NULL) {
+        InitializeConditionVariable(&c->cond);
+    }
+    return c;
+}
+
+void te_cond_free(te_cond *cond) {
+    free(cond);
+}
+
+void te_cond_wait(te_cond *cond, te_mutex *mutex) {
+    SleepConditionVariableSRW(&cond->cond, &mutex->lock, INFINITE, 0);
+}
+
+void te_cond_broadcast(te_cond *cond) {
+    WakeAllConditionVariable(&cond->cond);
+}
+
+struct te_thread {
+    HANDLE handle;
+    void (*fn)(void *arg);
+    void *arg;
+};
+
+static unsigned __stdcall thread_main(void *thread) {
+    te_thread *t = thread;
+    t->fn(t->arg);
+    return 0;
+}
+
+te_thread *te_thread_start(void (*fn)(void *arg), void *arg) {
+    te_thread *t = malloc(sizeof *t);
+    if (t == NULL) {
+        return NULL;
+    }
+    t->fn = fn;
+    t->arg = arg;
+    /* _beginthreadex, not CreateThread, so that the C runtime is set up for the thread. */
+    uintptr_t handle = _beginthreadex(NULL, 0, thread_main, t, 0, NULL);
+    if (handle == 0) {
+        free(t);
+        return NULL;
+    }
+    t->handle = (HANDLE)handle;
+    return t;
+}
+
+void te_thread_join(te_thread *thread) {
+    WaitForSingleObject(thread->handle, INFINITE);
+    CloseHandle(thread->handle);
+    free(thread);
+}
+
+size_t te_cpu_count(void) {
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    return info.dwNumberOfProcessors > 0 ? (size_t)info.dwNumberOfProcessors : 1;
 }

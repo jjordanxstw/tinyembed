@@ -107,6 +107,10 @@ if(TARGET tinyembed-cli)
         -DEXPECT_STDOUT_LINES=2 "-DEXPECT_STDOUT_LINE_REGEX=^${number}${more_numbers}$")
     tinyembed_add_cli_test(cli_embed_json "embed,--json,cli_fixture.temb,hello world,hello" 0
         -DEXPECT_STDOUT_LINES=1 "-DEXPECT_STDOUT_LINE_REGEX=^[[]${json_array},${json_array}[]]$")
+    tinyembed_add_cli_test(cli_embed_threads "embed,--threads,3,cli_fixture.temb,hello world" 0
+        -DEXPECT_STDOUT_LINES=1 "-DEXPECT_STDOUT_LINE_REGEX=^${number}${more_numbers}$")
+    tinyembed_add_cli_test(cli_embed_threads_needs_number "embed,--threads,x,cli_fixture.temb,hi" 2
+        "-DEXPECT_STDERR_REGEX=--threads needs a number")
     tinyembed_add_cli_test(cli_embed_needs_text "embed,cli_fixture.temb" 2
         "-DEXPECT_STDERR_REGEX=embed needs a model file and at least one text")
     tinyembed_add_cli_test(cli_embed_rejects_unknown_option "embed,--xml,cli_fixture.temb,hello" 2

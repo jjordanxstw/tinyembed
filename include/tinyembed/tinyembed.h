@@ -52,7 +52,9 @@ typedef enum te_status {
     /* A lookup found nothing. */
     TE_ERR_NOT_FOUND = 14,
     /* The output buffer is too small; the required size is reported. */
-    TE_ERR_BUFFER_TOO_SMALL = 15
+    TE_ERR_BUFFER_TOO_SMALL = 15,
+    /* A thread could not be started. */
+    TE_ERR_THREAD = 16
 } te_status;
 
 /* Element type of a tensor. The numeric values match the .temb file format. */
@@ -241,6 +243,25 @@ TINYEMBED_EXPORT void te_context_free(te_context *ctx);
 
 /* Returns the longest sequence, in tokens, that `ctx` runs, or 0 if `ctx` is NULL. */
 TINYEMBED_EXPORT size_t te_context_max_tokens(const te_context *ctx);
+
+/* Largest thread count te_context_set_threads accepts. */
+#define TE_MAX_THREADS 256
+
+/*
+ * Sets how many threads run the forward pass of `ctx`, the calling thread
+ * included: 1 runs everything on the caller, 0 means one thread per logical
+ * CPU. A new context uses 1 thread. The other threads are started here and
+ * wait between calls; they stop when the setting changes or the context is
+ * freed. Every thread count gives the same results, bit for bit.
+ *
+ * Returns TE_ERR_INVALID_ARGUMENT if `ctx` is NULL or n_threads is above
+ * TE_MAX_THREADS, and TE_ERR_OUT_OF_MEMORY or TE_ERR_THREAD if the threads
+ * cannot be created; the context then runs on 1 thread.
+ */
+TINYEMBED_EXPORT te_status te_context_set_threads(te_context *ctx, size_t n_threads);
+
+/* Returns the number of threads that run the forward pass of `ctx`, or 0 if `ctx` is NULL. */
+TINYEMBED_EXPORT size_t te_context_threads(const te_context *ctx);
 
 /*
  * Computes the embedding of UTF-8 `text` (see docs/forward-pass.md):

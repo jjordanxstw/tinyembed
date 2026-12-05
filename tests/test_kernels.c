@@ -41,6 +41,12 @@ static void test_linear(void) {
     const double without_bias[] = {-2.0, 3.0, -3.0, 0.5};
     check_values(y, without_bias, COUNT(without_bias), 0.0);
 
+    /* Only outputs [1, 2): the others are left alone. */
+    float part[4] = {9.0f, 9.0f, 9.0f, 9.0f};
+    te_linear_columns(part, x, w, bias, 2, 3, 2, 1, 2);
+    const double columns[] = {9.0, 2.0, 9.0, -0.5};
+    check_values(part, columns, COUNT(columns), 0.0);
+
     /* More outputs than inputs: one row of 2 values times a 3 x 2 matrix. */
     const float x2[] = {1.0f, 2.0f};
     const float w2[] = {1.0f, 1.0f, 2.0f, 0.0f, 0.0f, -3.0f};
