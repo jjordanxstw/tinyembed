@@ -95,8 +95,10 @@ real model are skipped without it and required in CI
 | Final embeddings (fp32) | Cosine similarity above 0.999999, values within 5e-6 |
 | Final embeddings (int8 weights) | Cosine similarity above 0.999 (measured: 0.99988) |
 
-## Benchmarks *(planned)*
+## Benchmarks
 
-Reported for short sentences with batch size 1, compared with ONNX Runtime
-and PyTorch on the same CPU: tokens per second, p50 and p95 latency, and peak
-memory.
+`tinyembed-bench` (`apps/bench/`) reports p50 and p95 latency for single
+texts, tokens per second for single texts and a batch, load time and peak
+memory; `tools/bench_onnx.py` runs ONNX Runtime and PyTorch on the same texts
+and thread counts. Results and how to read them are in
+[benchmarks.md](benchmarks.md).

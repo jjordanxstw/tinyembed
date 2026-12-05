@@ -1,9 +1,9 @@
 # Performance
 
-Phase 4 makes the fp32 forward pass of [forward-pass.md](forward-pass.md)
-faster without changing what it computes. This page describes how, and
-what each part does and does not change in the results. Measured speeds
-are in [benchmarks.md](benchmarks.md) once they exist.
+Phase 4 makes the forward pass of [forward-pass.md](forward-pass.md)
+faster, and adds int8 weights. This page describes how, and what each part
+does and does not change in the results. Measured speeds, and a comparison
+with ONNX Runtime and PyTorch, are in [benchmarks.md](benchmarks.md).
 
 ## Threads
 

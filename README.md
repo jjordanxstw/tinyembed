@@ -10,11 +10,12 @@ standard library. Everything between the model weights and the output
 vector is written from scratch, so every step can be inspected, tested and
 optimised.
 
-> **Status:** early development; Phases 1 to 3 are done. Models can be
-> exported to a `.temb` file and loaded in C, text is tokenized exactly like
-> the Hugging Face tokenizer, and the fp32 forward pass produces embeddings
-> that match PyTorch to within 2e-7 per value. It is plain scalar C on one
-> thread so far; speed is Phase 4. The API may still change.
+> **Status:** early development; Phases 1 to 4 are done. Models can be
+> exported to a `.temb` file (fp32, or int8 at a quarter of the size) and
+> loaded in C, text is tokenized exactly like the Hugging Face tokenizer, and
+> the forward pass produces embeddings that match PyTorch to within 2e-7 per
+> value, on several threads with AVX2 or NEON kernels. The API may still
+> change before Phase 5.
 
 ## Why
 
@@ -27,8 +28,11 @@ tinyembed goes the other way:
   quantization are all implemented here.
 - **Checked against the reference.** Token IDs match Hugging Face exactly,
   and every layer of the forward pass is compared with PyTorch: the
-  embeddings agree to within 2e-7 (cosine similarity 1 - 1e-12). Speed will
-  be benchmarked against ONNX Runtime.
+  embeddings agree to within 2e-7 (cosine similarity 1 - 1e-12).
+- **Measured honestly.** On a laptop, ONNX Runtime embeds single texts about
+  twice as fast; tinyembed is about twice as fast on batches of texts of
+  different lengths, because it does not pad them
+  ([benchmarks](docs/benchmarks.md)).
 
 The first target model is
 [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small)
@@ -93,7 +97,7 @@ with `--json`.
       for token against the Hugging Face tokenizer on Thai and English text
 - [x] **Phase 3 - Forward pass (fp32):** embeddings, attention, feed-forward,
       layer norm and mean pooling, matching PyTorch layer by layer
-- [ ] **Phase 4 - Performance:** thread pool, SIMD kernels (AVX2, ARM NEON)
+- [x] **Phase 4 - Performance:** thread pool, SIMD kernels (AVX2, ARM NEON)
       and int8 quantization, with benchmarks against ONNX Runtime
 - [ ] **Phase 5 - Integration:** stable C API, CMake package, and examples
       that call tinyembed from Go (cgo) and Python (ctypes)
@@ -166,6 +170,7 @@ it is checked.
 include/tinyembed/   Public header
 src/                 Library sources
 apps/cli/            tinyembed-cli
+apps/bench/          tinyembed-bench and its texts
 tests/               Test executables, run with CTest
 cmake/               Build templates
 docs/                Architecture, weight format, tokenizer and decision records
