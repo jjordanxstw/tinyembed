@@ -76,6 +76,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on ARM64, for the dot products of the forward pass; `te_context_kernels`
   reports the choice, `TINYEMBED_SIMD=0` forces the scalar reference, and the
   `TINYEMBED_SIMD` CMake option leaves them out. Decision record 0010.
+- `tinyembed-bench`, which reports latency percentiles, tokens per second,
+  load time and peak memory for single texts and a batch (text or JSON), with
+  sixteen Thai and English texts in `apps/bench/texts.txt`.
+- `tools/bench_onnx.py` and the `bench` dependency group, which time ONNX
+  Runtime (fp32 and dynamically quantized int8), PyTorch and tinyembed on the
+  same texts; `docs/benchmarks.md` with results from one laptop.
 - Matrix multiplies work on cache-sized blocks of outputs, and the AVX2 and
   NEON kernels on tiles of two rows by four outputs, so that large batches
   are no longer limited by reading the weights once per token.

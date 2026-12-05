@@ -1,0 +1,16 @@
+query: how do I reset my password?
+query: best noodle shops near Siam station
+query: วิธีเปลี่ยนรหัสผ่านบัญชีธนาคาร
+query: ร้านก๋วยเตี๋ยวอร่อยใกล้สถานีสยาม
+query: what time does the library open on Sunday
+query: ขั้นตอนการต่ออายุหนังสือเดินทาง
+query: deploy แอป React ขึ้น production ยังไง
+query: symptoms of dehydration in children
+passage: To reset your password, open the settings page, choose Security, and follow the link that we send to your registered email address. The link expires after thirty minutes.
+passage: ร้านกาแฟเปิดทุกวันตั้งแต่เจ็ดโมงเช้าถึงหกโมงเย็น มีที่จอดรถสำหรับลูกค้า และรับชำระเงินผ่านคิวอาร์โค้ด
+passage: The city library is open from nine in the morning until six in the evening on weekdays, and from ten until four on Saturdays and Sundays. Public holidays follow the Sunday schedule.
+passage: การต่ออายุหนังสือเดินทางต้องนัดหมายล่วงหน้าผ่านระบบออนไลน์ เตรียมบัตรประชาชนตัวจริงและหนังสือเดินทางเล่มเดิม ค่าธรรมเนียมขึ้นอยู่กับอายุของเล่มที่ต้องการ
+passage: Children who are dehydrated may have a dry mouth, cry without tears, urinate less often than usual and seem unusually sleepy or irritable. Offer small amounts of fluid often, and see a doctor if the child cannot keep fluids down.
+passage: เทคโนโลยีการแปลงข้อความเป็นเวกเตอร์ช่วยให้ระบบค้นหาเข้าใจความหมายของคำถาม ไม่ใช่แค่คำที่ตรงกัน ทำให้ค้นเจอเอกสารที่เกี่ยวข้องแม้จะใช้ถ้อยคำต่างกัน
+passage: Sentence embeddings map text to vectors so that texts with similar meaning end up close together. A search system embeds every document once, stores the vectors, and at query time embeds the question and returns the nearest documents. Multilingual models put texts in different languages into the same space, so a Thai question can find an English answer and the other way round. Smaller models such as this one trade a little accuracy for speed and memory, which matters when embeddings are computed on a laptop, a phone or a small server instead of a GPU.
+passage: ระบบค้นหาเอกสารภายในองค์กรมักต้องรองรับทั้งภาษาไทยและภาษาอังกฤษ พนักงานอาจพิมพ์คำถามเป็นภาษาไทยปนคำศัพท์เทคนิคภาษาอังกฤษ เช่น การตั้งค่า VPN หรือการขอสิทธิ์เข้าถึงฐานข้อมูล โมเดลหลายภาษาช่วยให้คำถามแบบนี้ค้นเจอคู่มือที่เขียนไว้ได้ไม่ว่าจะเป็นภาษาใด และการคำนวณเวกเตอร์บนเครื่องของผู้ใช้เองช่วยไม่ให้ข้อมูลภายในต้องส่งออกไปนอกองค์กร

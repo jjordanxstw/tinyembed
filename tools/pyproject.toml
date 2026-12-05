@@ -19,6 +19,13 @@ reference = [
     "torch>=2.6",
     "transformers>=5.26,<6",
 ]
+# Speed comparison with ONNX Runtime and PyTorch (tools/bench_onnx.py).
+bench = [
+    "onnx>=1.17",
+    "onnxruntime>=1.20",
+    "torch>=2.6",
+    "transformers>=5.26,<6",
+]
 
 [tool.uv]
 package = false
@@ -45,6 +52,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ruff.lint.isort]
 known-first-party = [
+    "bench_onnx",
     "charsmap",
     "export_model",
     "helpers",

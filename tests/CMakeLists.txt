@@ -137,3 +137,24 @@ if(TARGET tinyembed-cli)
     tinyembed_add_cli_test(cli_embed_missing_file "embed,does_not_exist.temb,hello" 1
         "-DEXPECT_STDERR_REGEX=cannot load 'does_not_exist.temb'")
 endif()
+
+# Runs the benchmark briefly on the fixture model, to check that it works and what it prints.
+if(TARGET tinyembed-bench AND TARGET tinyembed-cli)
+    function(tinyembed_add_bench_test name args expect_exit)
+        add_test(NAME ${name}
+            COMMAND ${CMAKE_COMMAND} "-DPROGRAM=$<TARGET_FILE:tinyembed-bench>" "-DARGS=${args}"
+                    "-DEXPECT_EXIT=${expect_exit}" ${ARGN}
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_command.cmake")
+        set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED cli_model)
+    endfunction()
+
+    tinyembed_add_bench_test(bench_text "--repeat,2,--warmup,0,cli_fixture.temb" 0
+        -DEXPECT_STDOUT_LINES=7 "-DEXPECT_STDOUT_LINE_REGEX=^[a-z ]+: ")
+    tinyembed_add_bench_test(bench_json
+        "--repeat,1,--threads,2,--texts,${PROJECT_SOURCE_DIR}/apps/bench/texts.txt,--json,cli_fixture.temb"
+        0 -DEXPECT_STDOUT_LINES=1
+        "-DEXPECT_STDOUT_LINE_REGEX=^[{].*threads.: 2,.*texts.: 16,.*tokens_per_s.*[}]$")
+    tinyembed_add_bench_test(bench_needs_model "--repeat,1" 2 "-DEXPECT_STDERR_REGEX=usage:")
+    tinyembed_add_bench_test(bench_missing_texts "--texts,does_not_exist.txt,cli_fixture.temb" 1
+        "-DEXPECT_STDERR_REGEX=cannot read texts")
+endif()
