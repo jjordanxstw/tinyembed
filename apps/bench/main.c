@@ -5,6 +5,9 @@
 #if !defined(_WIN32)
 #define _XOPEN_SOURCE 700 /* clock_gettime and getrusage */
 #endif
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE /* ru_maxrss, which macOS hides in strict POSIX mode */
+#endif
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS /* fopen */
 #endif
