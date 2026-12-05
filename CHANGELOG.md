@@ -67,6 +67,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tinyembed-cli embed`, which prints the embeddings of one or more texts,
   as plain numbers or as JSON (`--json`).
 
+### Fixed
+
+- `tinyembed-cli` on Windows reads its arguments as UTF-8, so Thai and other
+  non-ASCII text and paths work.
+
 ### Changed
 
 - The Python tools need Python 3.11 or newer (transformers 5 requires it).
