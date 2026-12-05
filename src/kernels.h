@@ -21,6 +21,13 @@ float te_dot(const float *a, const float *b, size_t n);
 void te_linear(float *y, const float *x, const float *w, const float *bias, size_t rows,
                size_t in_dim, size_t out_dim);
 
+/*
+ * Computes only outputs o_begin <= o < o_end of te_linear, for every row.
+ * The values are the same as te_linear's, so threads can split the outputs.
+ */
+void te_linear_columns(float *y, const float *x, const float *w, const float *bias, size_t rows,
+                       size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end);
+
 /* Adds `a` times `x` to `y`: y[i] += a * x[i] for i < n. */
 void te_axpy(float *y, float a, const float *x, size_t n);
 

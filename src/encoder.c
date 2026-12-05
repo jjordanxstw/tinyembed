@@ -7,6 +7,10 @@
  * context, divided at creation time; running the model does not allocate.
  * Several sequences can share a pass: their tokens are packed one after
  * another, and attention only looks at tokens of the same sequence.
+ *
+ * With more than one thread, each step is a parallel loop over items that do
+ * not depend on each other (output columns, attention rows, token rows), so
+ * the results do not depend on the number of threads.
  */
 #include <math.h>
 #include <stdint.h>
@@ -15,6 +19,8 @@
 #include <string.h>
 
 #include "kernels.h"
+#include "platform.h"
+#include "thread_pool.h"
 #include "tinyembed/tinyembed.h"
 
 /* Alignment of every buffer in a context, a cache line and the widest SIMD register. */
@@ -84,13 +90,18 @@ struct te_context {
     float *attention;    /* hidden: attention output of all heads, before the output projection */
     float *residual;     /* hidden: output of the attention sub-block */
     float *intermediate; /* intermediate_size */
-    float *scores;       /* max_tokens: attention weights of one query */
 
-    int32_t *ids;      /* max_tokens: token IDs of the sequences in a pass, back to back */
-    size_t *lengths;   /* max_tokens: length of each sequence in a pass */
-    int32_t *text_ids; /* max_tokens: IDs of one text while it is tokenized */
+    int32_t *ids;       /* max_tokens: token IDs of the sequences in a pass, back to back */
+    size_t *lengths;    /* max_tokens: length of each sequence in a pass */
+    size_t *row_start;  /* max_tokens: first row of the sequence that holds each row */
+    size_t *row_length; /* max_tokens: length of the sequence that holds each row */
+    int32_t *text_ids;  /* max_tokens: IDs of one text while it is tokenized */
 
     void *memory; /* the allocation that holds the arena */
+
+    size_t n_threads;
+    te_thread_pool *pool; /* NULL with one thread */
+    float *scores;        /* n_threads x max_tokens: attention weights of one query per thread */
 };
 
 /* ---- Arena ------------------------------------------------------------------ */
@@ -138,9 +149,10 @@ static void layout(te_context *ctx, arena *a) {
     ctx->attention = arena_take(a, hidden, sizeof(float));
     ctx->residual = arena_take(a, hidden, sizeof(float));
     ctx->intermediate = arena_take(a, intermediate, sizeof(float));
-    ctx->scores = arena_take(a, t, sizeof(float));
     ctx->ids = arena_take(a, t, sizeof(int32_t));
     ctx->lengths = arena_take(a, t, sizeof(size_t));
+    ctx->row_start = arena_take(a, t, sizeof(size_t));
+    ctx->row_length = arena_take(a, t, sizeof(size_t));
     ctx->text_ids = arena_take(a, t, sizeof(int32_t));
 }
 
@@ -226,6 +238,9 @@ te_status te_context_create(const te_model *model, size_t max_tokens, te_context
     layout(ctx, &a);
 
     te_status status = find_weights(ctx);
+    if (status == TE_OK) {
+        status = te_context_set_threads(ctx, 1);
+    }
     if (status != TE_OK) {
         te_context_free(ctx);
         return status;
@@ -238,12 +253,121 @@ void te_context_free(te_context *ctx) {
     if (ctx == NULL) {
         return;
     }
+    te_thread_pool_free(ctx->pool);
+    free(ctx->scores);
     free(ctx->memory);
     free(ctx);
 }
 
 size_t te_context_max_tokens(const te_context *ctx) {
     return ctx != NULL ? ctx->max_tokens : 0;
+}
+
+/* Replaces the pool and the per-thread score rows for `n_threads` threads. */
+static te_status start_threads(te_context *ctx, size_t n_threads) {
+    te_thread_pool_free(ctx->pool);
+    free(ctx->scores);
+    ctx->pool = NULL;
+    ctx->n_threads = 1;
+    ctx->scores = calloc(n_threads * ctx->max_tokens, sizeof *ctx->scores);
+    if (ctx->scores == NULL) {
+        return TE_ERR_OUT_OF_MEMORY;
+    }
+    if (n_threads > 1) {
+        te_status status = te_thread_pool_create(n_threads, &ctx->pool);
+        if (status != TE_OK) {
+            return status;
+        }
+    }
+    ctx->n_threads = n_threads;
+    return TE_OK;
+}
+
+te_status te_context_set_threads(te_context *ctx, size_t n_threads) {
+    if (ctx == NULL || n_threads > TE_MAX_THREADS) {
+        return TE_ERR_INVALID_ARGUMENT;
+    }
+    if (n_threads == 0) {
+        n_threads = te_cpu_count();
+        if (n_threads > TE_MAX_THREADS) {
+            n_threads = TE_MAX_THREADS;
+        }
+    }
+    if (n_threads == ctx->n_threads && ctx->scores != NULL) {
+        return TE_OK;
+    }
+    te_status status = start_threads(ctx, n_threads);
+    if (status != TE_OK && start_threads(ctx, 1) != TE_OK) {
+        return TE_ERR_OUT_OF_MEMORY;
+    }
+    return status;
+}
+
+size_t te_context_threads(const te_context *ctx) {
+    return ctx != NULL ? ctx->n_threads : 0;
+}
+
+/* ---- Parallel loops ---------------------------------------------------------- */
+
+/* Runs fn over items [0, n_items) on the context's threads. */
+static void parallel(te_context *ctx, te_task_fn fn, void *arg, size_t n_items) {
+    if (ctx->pool != NULL) {
+        te_thread_pool_run(ctx->pool, fn, arg, n_items);
+    } else {
+        fn(arg, 0, n_items, 0);
+    }
+}
+
+typedef struct linear_job {
+    float *y;
+    const float *x, *w, *bias;
+    size_t rows, in_dim, out_dim;
+} linear_job;
+
+static void linear_task(void *arg, size_t begin, size_t end, size_t thread) {
+    const linear_job *j = arg;
+    (void)thread;
+    te_linear_columns(j->y, j->x, j->w, j->bias, j->rows, j->in_dim, j->out_dim, begin, end);
+}
+
+/* y = x W^T + bias, with the output columns split across threads. */
+static void linear(te_context *ctx, float *y, const float *x, const float *w, const float *bias,
+                   size_t rows, size_t in_dim, size_t out_dim) {
+    linear_job job = {y, x, w, bias, rows, in_dim, out_dim};
+    parallel(ctx, linear_task, &job, out_dim);
+}
+
+typedef struct norm_job {
+    float *x;
+    const float *residual, *gamma, *beta;
+    size_t dim;
+    float eps;
+} norm_job;
+
+static void add_norm_task(void *arg, size_t begin, size_t end, size_t thread) {
+    const norm_job *j = arg;
+    (void)thread;
+    te_add(j->x + begin * j->dim, j->residual + begin * j->dim, (end - begin) * j->dim);
+    te_layer_norm(j->x + begin * j->dim, j->gamma, j->beta, end - begin, j->dim, j->eps);
+}
+
+/* x = LayerNorm(x + residual), row by row, with the rows split across threads. */
+static void add_norm(te_context *ctx, float *x, const float *residual, const float *gamma,
+                     const float *beta, size_t rows) {
+    norm_job job = {
+        x, residual, gamma, beta, ctx->config->hidden_size, ctx->config->layer_norm_eps};
+    parallel(ctx, add_norm_task, &job, rows);
+}
+
+typedef struct gelu_job {
+    float *x;
+    size_t dim;
+} gelu_job;
+
+static void gelu_task(void *arg, size_t begin, size_t end, size_t thread) {
+    const gelu_job *j = arg;
+    (void)thread;
+    te_gelu(j->x + begin * j->dim, (end - begin) * j->dim);
 }
 
 /* ---- Forward pass ----------------------------------------------------------- */
@@ -275,64 +399,71 @@ static void embed(te_context *ctx, const int32_t *ids, const size_t *lengths, si
 
 /*
  * Multi-head self-attention over ctx->query, key and value, into
- * ctx->attention. Each token attends to the tokens of its own sequence only:
- * this is the attention mask of a padded batch without the padding.
+ * ctx->attention, for items head * n_tokens + row. Each row attends to the
+ * rows of its own sequence only: this is the attention mask of a padded
+ * batch without the padding.
  */
-static void attend(te_context *ctx, const size_t *lengths, size_t n_seqs) {
+typedef struct attention_job {
+    te_context *ctx;
+    size_t n_tokens;
+} attention_job;
+
+static void attention_task(void *arg, size_t begin, size_t end, size_t thread) {
+    const attention_job *job = arg;
+    te_context *ctx = job->ctx;
     const size_t h = ctx->config->hidden_size;
     const size_t head_size = h / ctx->config->n_heads;
     const float scale = (float)(1.0 / sqrt((double)head_size));
-    float *scores = ctx->scores;
+    float *scores = ctx->scores + thread * ctx->max_tokens;
 
-    size_t start = 0;
-    for (size_t s = 0; s < n_seqs; s++) {
-        const size_t n = lengths[s];
-        for (size_t head = 0; head < ctx->config->n_heads; head++) {
-            const size_t column = head * head_size;
-            for (size_t i = 0; i < n; i++) {
-                const float *q = ctx->query + (start + i) * h + column;
-                for (size_t j = 0; j < n; j++) {
-                    scores[j] = te_dot(q, ctx->key + (start + j) * h + column, head_size) * scale;
-                }
-                te_softmax(scores, n);
-                float *out = ctx->attention + (start + i) * h + column;
-                memset(out, 0, head_size * sizeof *out);
-                for (size_t j = 0; j < n; j++) {
-                    te_axpy(out, scores[j], ctx->value + (start + j) * h + column, head_size);
-                }
-            }
+    for (size_t item = begin; item < end; item++) {
+        const size_t column = item / job->n_tokens * head_size;
+        const size_t i = item % job->n_tokens;
+        const size_t start = ctx->row_start[i];
+        const size_t n = ctx->row_length[i];
+        const float *q = ctx->query + i * h + column;
+        for (size_t j = 0; j < n; j++) {
+            scores[j] = te_dot(q, ctx->key + (start + j) * h + column, head_size) * scale;
         }
-        start += n;
+        te_softmax(scores, n);
+        float *out = ctx->attention + i * h + column;
+        memset(out, 0, head_size * sizeof *out);
+        for (size_t j = 0; j < n; j++) {
+            te_axpy(out, scores[j], ctx->value + (start + j) * h + column, head_size);
+        }
     }
 }
 
+static void attend(te_context *ctx, size_t n_tokens) {
+    attention_job job = {ctx, n_tokens};
+    parallel(ctx, attention_task, &job, ctx->config->n_heads * n_tokens);
+}
+
 /* One post-layer-norm encoder block, from ctx->hidden back into ctx->hidden. */
-static void encoder_block(te_context *ctx, const layer_weights *layer, const size_t *lengths,
-                          size_t n_seqs, size_t n_tokens) {
+static void encoder_block(te_context *ctx, const layer_weights *layer, size_t n_tokens) {
     const size_t h = ctx->config->hidden_size;
     const size_t inter = ctx->config->intermediate_size;
-    const float eps = ctx->config->layer_norm_eps;
     const float *const *w = layer->w;
 
-    te_linear(ctx->query, ctx->hidden, w[QUERY_WEIGHT], w[QUERY_BIAS], n_tokens, h, h);
-    te_linear(ctx->key, ctx->hidden, w[KEY_WEIGHT], w[KEY_BIAS], n_tokens, h, h);
-    te_linear(ctx->value, ctx->hidden, w[VALUE_WEIGHT], w[VALUE_BIAS], n_tokens, h, h);
-    attend(ctx, lengths, n_seqs);
+    linear(ctx, ctx->query, ctx->hidden, w[QUERY_WEIGHT], w[QUERY_BIAS], n_tokens, h, h);
+    linear(ctx, ctx->key, ctx->hidden, w[KEY_WEIGHT], w[KEY_BIAS], n_tokens, h, h);
+    linear(ctx, ctx->value, ctx->hidden, w[VALUE_WEIGHT], w[VALUE_BIAS], n_tokens, h, h);
+    attend(ctx, n_tokens);
 
     /* residual = LayerNorm(attention Wo^T + bo + hidden) */
-    te_linear(ctx->residual, ctx->attention, w[ATTENTION_OUTPUT_WEIGHT], w[ATTENTION_OUTPUT_BIAS],
-              n_tokens, h, h);
-    te_add(ctx->residual, ctx->hidden, n_tokens * h);
-    te_layer_norm(ctx->residual, w[ATTENTION_NORM_WEIGHT], w[ATTENTION_NORM_BIAS], n_tokens, h,
-                  eps);
+    linear(ctx, ctx->residual, ctx->attention, w[ATTENTION_OUTPUT_WEIGHT], w[ATTENTION_OUTPUT_BIAS],
+           n_tokens, h, h);
+    add_norm(ctx, ctx->residual, ctx->hidden, w[ATTENTION_NORM_WEIGHT], w[ATTENTION_NORM_BIAS],
+             n_tokens);
 
     /* hidden = LayerNorm(GELU(residual W1^T + b1) W2^T + b2 + residual) */
-    te_linear(ctx->intermediate, ctx->residual, w[INTERMEDIATE_WEIGHT], w[INTERMEDIATE_BIAS],
-              n_tokens, h, inter);
-    te_gelu(ctx->intermediate, n_tokens * inter);
-    te_linear(ctx->hidden, ctx->intermediate, w[OUTPUT_WEIGHT], w[OUTPUT_BIAS], n_tokens, inter, h);
-    te_add(ctx->hidden, ctx->residual, n_tokens * h);
-    te_layer_norm(ctx->hidden, w[OUTPUT_NORM_WEIGHT], w[OUTPUT_NORM_BIAS], n_tokens, h, eps);
+    linear(ctx, ctx->intermediate, ctx->residual, w[INTERMEDIATE_WEIGHT], w[INTERMEDIATE_BIAS],
+           n_tokens, h, inter);
+    gelu_job gelu = {ctx->intermediate, inter};
+    parallel(ctx, gelu_task, &gelu, n_tokens);
+    linear(ctx, ctx->hidden, ctx->intermediate, w[OUTPUT_WEIGHT], w[OUTPUT_BIAS], n_tokens, inter,
+           h);
+    add_norm(ctx, ctx->hidden, ctx->residual, w[OUTPUT_NORM_WEIGHT], w[OUTPUT_NORM_BIAS], n_tokens);
 }
 
 /*
@@ -345,12 +476,20 @@ static void encoder_block(te_context *ctx, const layer_weights *layer, const siz
 static void forward(te_context *ctx, const int32_t *ids, const size_t *lengths, size_t n_seqs,
                     size_t n_tokens, float *layers) {
     const size_t layer_size = n_tokens * ctx->config->hidden_size;
+    size_t row = 0;
+    for (size_t s = 0; s < n_seqs; s++) {
+        for (size_t i = 0; i < lengths[s]; i++) {
+            ctx->row_start[row + i] = row;
+            ctx->row_length[row + i] = lengths[s];
+        }
+        row += lengths[s];
+    }
     embed(ctx, ids, lengths, n_seqs, n_tokens);
     if (layers != NULL) {
         memcpy(layers, ctx->hidden, layer_size * sizeof *layers);
     }
     for (uint32_t i = 0; i < ctx->config->n_layers; i++) {
-        encoder_block(ctx, &ctx->layers[i], lengths, n_seqs, n_tokens);
+        encoder_block(ctx, &ctx->layers[i], n_tokens);
         if (layers != NULL) {
             memcpy(layers + (i + 1) * layer_size, ctx->hidden, layer_size * sizeof *layers);
         }
