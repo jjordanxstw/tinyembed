@@ -46,6 +46,20 @@ add_test(NAME kernels_scalar COMMAND test_kernels --expect-scalar)
 add_test(NAME forward_scalar COMMAND test_forward)
 set_tests_properties(kernels_scalar forward_scalar PROPERTIES ENVIRONMENT TINYEMBED_SIMD=0)
 
+# Checks which symbols the library defines (docs/abi.md). Sanitizers add symbols of their own.
+if(CMAKE_NM AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$" AND NOT TINYEMBED_SANITIZE
+   AND NOT TINYEMBED_SANITIZE_THREAD)
+    if(BUILD_SHARED_LIBS)
+        set(shared ON)
+    else()
+        set(shared OFF)
+    endif()
+    add_test(NAME library_symbols
+        COMMAND ${CMAKE_COMMAND} "-DNM=${CMAKE_NM}" "-DLIBRARY=$<TARGET_FILE:tinyembed>"
+                "-DHEADER=${PROJECT_SOURCE_DIR}/include/tinyembed/tinyembed.h" "-DSHARED=${shared}"
+                "-DSYSTEM=${CMAKE_SYSTEM_NAME}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_symbols.cmake")
+endif()
+
 # Tests that need the exported model are skipped without it, unless it is required.
 if(TINYEMBED_REQUIRE_TEST_MODEL)
     set(require_model --require)
