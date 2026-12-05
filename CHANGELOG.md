@@ -76,6 +76,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on ARM64, for the dot products of the forward pass; `te_context_kernels`
   reports the choice, `TINYEMBED_SIMD=0` forces the scalar reference, and the
   `TINYEMBED_SIMD` CMake option leaves them out. Decision record 0010.
+- Matrix multiplies work on cache-sized blocks of outputs, and the AVX2 and
+  NEON kernels on tiles of two rows by four outputs, so that large batches
+  are no longer limited by reading the weights once per token.
 - int8 weights: format version 2 stores the word embeddings and encoder
   matrices as int8 with one float32 scale per group of columns, written by
   `export_model.py --quantize int8 [--group-size N]` (124.7 MiB instead of

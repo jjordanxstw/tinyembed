@@ -47,11 +47,19 @@ of attention have SIMD versions, chosen per context when it is created
 | `neon` | `src/kernels_neon.c` | ARM64 (always) |
 | `scalar` | `src/kernels.c` | otherwise, or when `TINYEMBED_SIMD=0` is set |
 
-`te_context_kernels(ctx)` returns the name. The matrix multiply computes
-four outputs at a time, loading each input vector once for four weight rows,
-with two accumulators per output so that the FMA units stay busy. Every
-output is summed in the same order as the plain dot product, so splitting
-outputs between threads does not change results.
+`te_context_kernels(ctx)` returns the name.
+
+Every matrix multiply, scalar or SIMD, works on blocks of outputs whose
+weight rows fill about 128 KiB, and passes every input row through a block
+before moving to the next, so a weight is read from memory once per block
+rather than once per token. Without this, a 500-token batch reads each
+1536 x 384 matrix 500 times and is limited by memory bandwidth. Inside a
+block the AVX2 and NEON kernels compute tiles of two rows by four outputs
+(eight independent FMA accumulators, enough to keep both FMA units of a core
+busy), or one row by eight outputs for a single token. Every output, in a
+tile or alone, is summed the same way as the plain dot product (one
+accumulator over the blocks of 8 or 4 values in order), so splitting outputs
+between threads does not change results.
 
 SIMD sums in a different order than the scalar loop and uses fused
 multiply-add, so results differ by rounding. On the real-model comparison
