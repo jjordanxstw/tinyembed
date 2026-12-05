@@ -269,6 +269,32 @@ static void check_q8(const te_kernels *k) {
     CHECK_NEAR(y2, -0.75, 0.0);
 }
 
+/*
+ * A row long enough that te_output_block gives the minimum block of 4
+ * outputs, so the matrix multiply crosses block boundaries inside and between
+ * the ranges it is given, and each output must still equal the dot product.
+ */
+static void check_blocks(const te_kernels *k) {
+    enum { IN = 40000, OUT = 11 };
+    static float x[2 * IN], w[OUT * IN], y[2 * OUT], parts[2 * OUT];
+    CHECK(te_output_block(IN, sizeof(float)) == 4);
+    for (size_t i = 0; i < 2 * IN; i++) {
+        x[i] = uniform();
+    }
+    for (size_t i = 0; i < OUT * IN; i++) {
+        w[i] = uniform();
+    }
+    k->linear_columns(y, x, w, NULL, 2, IN, OUT, 0, OUT);
+    k->linear_columns(parts, x, w, NULL, 2, IN, OUT, 0, 5);
+    k->linear_columns(parts, x, w, NULL, 2, IN, OUT, 5, OUT);
+    CHECK(memcmp(y, parts, sizeof y) == 0);
+    for (size_t r = 0; r < 2; r++) {
+        for (size_t o = 0; o < OUT; o++) {
+            CHECK(y[r * OUT + o] == k->dot(x + r * IN, w + o * IN, IN));
+        }
+    }
+}
+
 static void test_simd(void) {
     int tested = 0;
 #if defined(TE_KERNELS_AVX2)
@@ -283,6 +309,8 @@ static void test_simd(void) {
 #endif
     check_kernel_set(&te_kernels_scalar);
     check_q8(&te_kernels_scalar);
+    check_blocks(&te_kernels_scalar);
+    check_blocks(te_kernels_select());
 #if defined(TE_KERNELS_AVX2)
     if (te_cpu_has_avx2()) {
         check_q8(&te_kernels_avx2);
