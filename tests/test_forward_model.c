@@ -319,9 +319,10 @@ static void run(const te_model *model, te_context *ctx, const reference *ref) {
         CHECK(cosine >= MIN_COSINE);
     }
 
-    /* te_embed gives the same values as the batch. */
+    /* te_embed on one thread gives the same values as the batch on all threads. */
     float *single = malloc(h * sizeof *single);
     CHECK(single != NULL);
+    CHECK_EQ_INT(te_context_set_threads(ctx, 1), TE_OK);
     if (single != NULL) {
         CHECK_EQ_INT(te_embed(ctx, texts[0], sizes[0], single, h), TE_OK);
         CHECK(memcmp(single, embeddings, h * sizeof *single) == 0);
@@ -360,6 +361,8 @@ int main(int argc, char **argv) {
     te_context *ctx = NULL;
     CHECK_EQ_INT(te_model_load(model_path, &model), TE_OK);
     CHECK_EQ_INT(te_context_create(model, 0, &ctx), TE_OK);
+    /* All CPUs: the results are the same as with one thread, which the end of run() checks. */
+    CHECK_EQ_INT(te_context_set_threads(ctx, 0), TE_OK);
     if (te_test_failures == 0) {
         run(model, ctx, &ref);
     }
