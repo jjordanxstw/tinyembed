@@ -38,6 +38,8 @@ const char *te_status_string(te_status status) {
         return "not found";
     case TE_ERR_BUFFER_TOO_SMALL:
         return "output buffer too small";
+    case TE_ERR_THREAD:
+        return "a thread could not be started";
     }
     return "unknown status";
 }

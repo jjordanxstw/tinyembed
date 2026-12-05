@@ -62,7 +62,8 @@ set(TINYEMBED_SOURCES
     src/tokenizer.c
     src/unicode_data.c
     src/kernels.c
-    src/encoder.c)
+    src/encoder.c
+    src/thread_pool.c)
 if(WIN32)
     list(APPEND TINYEMBED_SOURCES src/platform_win32.c)
 else()
@@ -94,6 +95,11 @@ endif()
 if(NOT MSVC)
     target_link_libraries(tinyembed PRIVATE m)
 endif()
+
+# The thread pool uses pthreads on POSIX systems and Win32 threads on Windows.
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads REQUIRED)
+target_link_libraries(tinyembed PRIVATE Threads::Threads)
 
 tinyembed_set_warnings(tinyembed)
 

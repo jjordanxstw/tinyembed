@@ -52,7 +52,9 @@ typedef enum te_status {
     /* A lookup found nothing. */
     TE_ERR_NOT_FOUND = 14,
     /* The output buffer is too small; the required size is reported. */
-    TE_ERR_BUFFER_TOO_SMALL = 15
+    TE_ERR_BUFFER_TOO_SMALL = 15,
+    /* A thread could not be started. */
+    TE_ERR_THREAD = 16
 } te_status;
 
 /* Element type of a tensor. The numeric values match the .temb file format. */
