@@ -100,6 +100,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `make_fixture --quantize`, the `TINYEMBED_TEST_MODEL_INT8` CMake path, a CI
   step that exports and tests the int8 model, and decision record 0011.
 
+- Examples that call tinyembed from Go (`examples/go`, cgo with pkg-config)
+  and Python (`examples/python`, ctypes), and a CI job that builds and runs
+  them on Linux (Go and Python) and Windows (Python).
 - CMake package: `cmake --install` writes `tinyembedConfig.cmake` with the
   imported target `tinyembed::tinyembed`, a version file and a relocatable
   `tinyembed.pc` for pkg-config; `examples/cmake` uses it, and a CI job
