@@ -112,7 +112,73 @@ static void axpy_avx2(float *y, float a, const float *x, size_t n) {
     }
 }
 
-const te_kernels te_kernels_avx2 = {"avx2", dot_avx2, linear_columns_avx2, axpy_avx2};
+/* Converts 8 int8 values to floats. */
+static inline __m256 load_q8(const int8_t *p) {
+    return _mm256_cvtepi32_ps(
+        _mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *)(const void *)p)));
+}
+
+/*
+ * Int8 dot products of one row x with `count` (1 to 4) weight rows. Each
+ * output is summed the same way whatever `count` is: per group, one 8-wide
+ * FMA accumulator over the group's blocks of 8, scaled into a running 8-wide
+ * total with one more FMA; the horizontal sum of the total comes last.
+ */
+static void dot_q8_avx2(const float *x, const int8_t *const w[4], const float *const s[4],
+                        int count, size_t group_size, size_t n_groups, float out[4]) {
+    __m256 total[4] = {_mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(),
+                       _mm256_setzero_ps()};
+    for (size_t g = 0; g < n_groups; g++) {
+        __m256 part[4] = {_mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(),
+                          _mm256_setzero_ps()};
+        for (size_t i = g * group_size; i < (g + 1) * group_size; i += 8) {
+            const __m256 xv = _mm256_loadu_ps(x + i);
+            for (int j = 0; j < count; j++) {
+                part[j] = _mm256_fmadd_ps(xv, load_q8(w[j] + i), part[j]);
+            }
+        }
+        for (int j = 0; j < count; j++) {
+            total[j] = _mm256_fmadd_ps(part[j], _mm256_set1_ps(s[j][g]), total[j]);
+        }
+    }
+    for (int j = 0; j < count; j++) {
+        out[j] = hsum(total[j]);
+    }
+}
+
+static void linear_q8_columns_avx2(float *y, const float *x, const int8_t *w, const float *scales,
+                                   size_t group_size, const float *bias, size_t rows, size_t in_dim,
+                                   size_t out_dim, size_t o_begin, size_t o_end) {
+    if (group_size % 8 != 0) {
+        te_linear_q8_columns(y, x, w, scales, group_size, bias, rows, in_dim, out_dim, o_begin,
+                             o_end);
+        return;
+    }
+    const size_t n_groups = in_dim / group_size;
+    for (size_t r = 0; r < rows; r++) {
+        const float *x_row = x + r * in_dim;
+        float *y_row = y + r * out_dim;
+        for (size_t o = o_begin; o < o_end; o += 4) {
+            const int count = o_end - o >= 4 ? 4 : (int)(o_end - o);
+            const int8_t *w4[4];
+            const float *s4[4];
+            for (int j = 0; j < 4; j++) {
+                size_t row = o + (size_t)(j < count ? j : 0);
+                w4[j] = w + row * in_dim;
+                s4[j] = scales + row * n_groups;
+            }
+            float sums[4];
+            dot_q8_avx2(x_row, w4, s4, count, group_size, n_groups, sums);
+            for (int j = 0; j < count; j++) {
+                size_t out = o + (size_t)j;
+                y_row[out] = bias != NULL ? sums[j] + bias[out] : sums[j];
+            }
+        }
+    }
+}
+
+const te_kernels te_kernels_avx2 = {"avx2", dot_avx2, linear_columns_avx2, axpy_avx2,
+                                    linear_q8_columns_avx2};
 
 #else
 /* ISO C does not allow an empty file. */
