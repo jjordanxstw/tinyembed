@@ -7,4 +7,12 @@
 #define TINYEMBED_VERSION_PATCH @PROJECT_VERSION_PATCH@
 #define TINYEMBED_VERSION_STRING "@PROJECT_VERSION@"
 
+/* A version as one number, for comparisons in #if: MAJOR * 10000 + MINOR * 100 + PATCH. */
+#define TINYEMBED_MAKE_VERSION(major, minor, patch) ((major) * 10000 + (minor) * 100 + (patch))
+
+/* The version of these headers. Compare it with te_version_number() for the library's. */
+#define TINYEMBED_VERSION_NUMBER                                                                   \
+    TINYEMBED_MAKE_VERSION(TINYEMBED_VERSION_MAJOR, TINYEMBED_VERSION_MINOR,                       \
+                           TINYEMBED_VERSION_PATCH)
+
 #endif /* TINYEMBED_VERSION_H */
