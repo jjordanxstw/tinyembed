@@ -4,6 +4,10 @@ const char *te_version(void) {
     return TINYEMBED_VERSION_STRING;
 }
 
+uint32_t te_version_number(void) {
+    return (uint32_t)TINYEMBED_VERSION_NUMBER;
+}
+
 const char *te_status_string(te_status status) {
     switch (status) {
     case TE_OK:

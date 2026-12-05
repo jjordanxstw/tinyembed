@@ -1,8 +1,10 @@
 /*
  * tinyembed: dependency-free text embedding inference in C.
  *
- * The API is in early development and may change before version 1.0. See
- * docs/architecture.md for the design.
+ * Every function declared with TINYEMBED_EXPORT, every type and every
+ * constant here is public API. docs/abi.md says which changes each kind of
+ * release may make; before version 1.0 a minor release may break the API.
+ * docs/architecture.md describes the design.
  */
 #ifndef TINYEMBED_TINYEMBED_H
 #define TINYEMBED_TINYEMBED_H
@@ -138,6 +140,14 @@ typedef struct te_model te_model;
 
 /* Returns the library version as "MAJOR.MINOR.PATCH". The string is static. */
 TINYEMBED_EXPORT const char *te_version(void);
+
+/*
+ * Returns the library version as TINYEMBED_MAKE_VERSION(MAJOR, MINOR, PATCH).
+ * A program can compare it with TINYEMBED_VERSION_NUMBER, the version of the
+ * headers it was compiled with, to detect a shared library it cannot use
+ * (docs/abi.md).
+ */
+TINYEMBED_EXPORT uint32_t te_version_number(void);
 
 /*
  * Returns a short, static, human-readable description of `status`, such as

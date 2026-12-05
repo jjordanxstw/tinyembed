@@ -36,6 +36,9 @@ jobs:
           - name: Linux Clang
             os: ubuntu-latest
             cmake-args: -DCMAKE_C_COMPILER=clang
+          - name: Linux GCC shared
+            os: ubuntu-latest
+            cmake-args: -DCMAKE_C_COMPILER=gcc -DBUILD_SHARED_LIBS=ON
           - name: macOS Clang
             os: macos-latest
             cmake-args: ""

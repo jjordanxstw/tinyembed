@@ -116,10 +116,16 @@ target_include_directories(tinyembed
         "$<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/include>"
         "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 
+# Before 1.0 a minor release may break the ABI (docs/abi.md), so the soname carries it.
+if(PROJECT_VERSION_MAJOR EQUAL 0)
+    set(TINYEMBED_SOVERSION "0.${PROJECT_VERSION_MINOR}")
+else()
+    set(TINYEMBED_SOVERSION "${PROJECT_VERSION_MAJOR}")
+endif()
 set_target_properties(tinyembed PROPERTIES
     C_VISIBILITY_PRESET hidden
     VERSION ${PROJECT_VERSION}
-    SOVERSION ${PROJECT_VERSION_MAJOR})
+    SOVERSION ${TINYEMBED_SOVERSION})
 
 if(NOT BUILD_SHARED_LIBS)
     target_compile_definitions(tinyembed PUBLIC TINYEMBED_STATIC_DEFINE)

@@ -67,7 +67,10 @@ embedding a model in a program.
 - **Caller-owned output:** the caller passes the output buffer and its size.
 - **Thread safety:** a loaded model is read-only and can be shared by
   threads; each thread uses its own context.
-- **Symbol prefix:** every public symbol starts with `te_` or `TE_`.
+- **Symbol prefix:** every public symbol starts with `te_` or `TE_`, and
+  every global symbol of the library starts with `te_`.
+- **Stability:** [abi.md](abi.md) says what each release may change; the
+  build checks the exported symbols against the header.
 
 ## Memory
 
