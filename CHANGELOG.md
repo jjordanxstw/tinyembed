@@ -7,8 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- An `avxvnni` kernel set, chosen at run time on x86-64 CPUs with AVX-VNNI:
+  the AVX2 kernels with an int8 matrix multiply that uses `vpdpbusd`.
+
 ### Changed
 
+- int8 models multiply int8 weights by int8 activations: the input rows of
+  each int8 matrix multiply are quantized in groups of 64, and the integer
+  dot products are exact, so every kernel set gives the same results
+  ([ADR 0014](docs/adr/0014-int8-activations-in-the-int8-matrix-multiply.md)).
+  On the benchmark laptop int8 models run about 1.6 times as fast as float32
+  ones, instead of at the same speed; the lowest cosine similarity with
+  PyTorch went from 0.99988 to 0.99930, within the tolerance of 0.999.
 - The ONNX Runtime comparison (`tools/bench_onnx.py`) also times ONNX
   Runtime and PyTorch on texts sorted by length in groups
   (`--sorted-batch`, default 4). The benchmarks page and the README compare

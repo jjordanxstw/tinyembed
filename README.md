@@ -29,12 +29,13 @@ tinyembed goes the other way:
 - **Checked against the reference.** Token IDs match Hugging Face exactly,
   and every layer of the forward pass is compared with PyTorch: the
   embeddings agree to within 2e-7 (cosine similarity 1 - 1e-12).
-- **Measured honestly.** On a laptop, ONNX Runtime embeds single texts about
-  1.4 times as fast as tinyembed. For a batch of texts of different
-  lengths, tinyembed packs them without padding: about 2.6 times as fast as
-  one padded ONNX Runtime call, and as fast, within the noise, as ONNX
-  Runtime fed length-sorted groups. ONNX Runtime's int8 model is about twice
-  as fast as either ([benchmarks](docs/benchmarks.md)).
+- **Measured honestly.** On a laptop, ONNX Runtime's float32 model embeds
+  single texts about 1.4 times as fast as tinyembed's, and tinyembed's int8
+  model, which multiplies int8 activations with AVX-VNNI, is 1.6 times as
+  fast as its float32. ONNX Runtime's int8 model is still faster: twice as
+  fast on one thread, 1.14 times on eight. For batches, tinyembed packs texts
+  without padding, which matches ONNX Runtime fed length-sorted groups
+  within about 10% ([benchmarks](docs/benchmarks.md)).
 
 The first target model is
 [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small)
@@ -129,7 +130,7 @@ per-configuration folder, for example `build/dev/bin/Debug/`.
 | `TINYEMBED_WARNINGS_AS_ERRORS` | `OFF` | Treat compiler warnings as errors |
 | `TINYEMBED_SANITIZE` | `OFF` | Build with AddressSanitizer and UBSan |
 | `TINYEMBED_SANITIZE_THREAD` | `OFF` | Build with ThreadSanitizer (preset `tsan`) |
-| `TINYEMBED_SIMD` | `ON` | Build the AVX2/FMA (x86-64) and NEON (ARM64) kernels, chosen at run time |
+| `TINYEMBED_SIMD` | `ON` | Build the AVX2/FMA and AVX-VNNI (x86-64) and NEON (ARM64) kernels, chosen at run time |
 | `BUILD_SHARED_LIBS` | `OFF` | Build a shared library instead of a static one |
 | `TINYEMBED_TEST_MODEL` | `models/multilingual-e5-small.temb` | Exported model for the tests that need real weights |
 | `TINYEMBED_TEST_MODEL_INT8` | `models/multilingual-e5-small-q8.temb` | Exported int8 model for the int8 comparison |
@@ -207,8 +208,8 @@ For multilingual-e5-small the file is about 453 MiB: 202 tensors, including
 a 250,002-token vocabulary. `models/` and `*.temb` are ignored by git.
 
 `--quantize int8` stores the large matrices as int8 instead, in a 125 MiB
-file whose embeddings stay within cosine similarity 0.9998 of the original
-([performance.md](docs/performance.md)):
+file that runs about 1.6 times as fast, with embeddings within cosine
+similarity 0.999 of the original ([performance.md](docs/performance.md)):
 
 ```bash
 uv run --project tools tools/export_model.py --quantize int8 --output models/multilingual-e5-small-q8.temb

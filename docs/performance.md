@@ -111,35 +111,56 @@ and the position and token type embeddings stay float32. For
 multilingual-e5-small the file shrinks from 453 MiB to 124.7 MiB, most of it
 the vocabulary's embedding matrix.
 
-Only the weights are quantized: activations stay float32. A linear layer
-converts one block of weight rows at a time (the same cache-sized blocks as
-the float multiply) to floats, `q * scale`, in scratch memory that each
-thread of the context owns, and then runs the float kernels over every input
-row. The conversion is paid once per block rather than once per row, and
-the result is exactly what the float values of the weights would give, so
-thread counts and batching still do not change results. A word embedding is
-converted back to floats when it is looked up.
+The matrix multiply works on integers
+([ADR 0014](adr/0014-int8-activations-in-the-int8-matrix-multiply.md)).
+Before each int8 matrix multiply, its input rows are quantized the same
+way, in groups of 64 with one scale per group, split across threads by
+rows. Each output then adds up, group by group, the exact integer dot
+product times the two scales. The integer sums are exact and the float
+steps run one at a time in a fixed order, so the scalar, AVX2, AVX-VNNI and
+NEON kernels give the same results bit for bit, and thread counts and
+batching still do not change results. A word embedding is converted back to
+floats when it is looked up.
+
+- **AVX2** has no instruction that multiplies signed bytes by signed bytes:
+  `maddubs` takes one unsigned operand, so it multiplies |w| by x with the
+  sign of w, then `madd` widens the pairs to 32 bits.
+- **AVX-VNNI** (`vpdpbusd`, Intel since Alder Lake) multiplies four byte
+  pairs and adds them to a 32-bit lane in one instruction, without 16-bit
+  saturation. It takes the activations as unsigned bytes, x + 128, and
+  subtracts 128 times each group's weight sum, computed once per tile of
+  four weight rows. The `avxvnni` kernel set is chosen at run time on CPUs
+  that have it.
+- **NEON** multiplies with `vmull_s8` and adds pairs with `vpadalq_s16`.
+
+On the laptop of [benchmarks.md](benchmarks.md), a 64 x 384 by 384 x 1536
+matrix multiply takes 1.28 ms in float32 and 0.65 ms in int8 with AVX-VNNI,
+quantization included (0.05 ms of it), and 1.11 ms with AVX2 alone.
 
 Accuracy against the float32 PyTorch model, on the texts of
 `tests/data/forward_reference.txt`:
 
 | Check | float32 | int8, groups of 64 | Tolerance for int8 |
 |---|---:|---:|---:|
-| Hidden-state values, any layer (largest difference) | 1.5e-6 | 2.0e-2 | 0.1 |
-| Token norms (largest relative difference) | 5.3e-7 | 6.3e-3 | 0.03 |
-| Embedding values (largest difference) | 1.7e-7 | 4.1e-3 | 0.02 |
-| Cosine similarity of embeddings (lowest) | 1 - 7e-13 | 0.99988 | 0.999 |
+| Hidden-state values, any layer (largest difference) | 1.5e-6 | 3.6e-2 | 0.1 |
+| Token norms (largest relative difference) | 5.3e-7 | 1.7e-2 | 0.03 |
+| Embedding values (largest difference) | 1.7e-7 | 7.5e-3 | 0.02 |
+| Cosine similarity of embeddings (lowest) | 1 - 7e-13 | 0.99930 | 0.999 |
 
 The int8 numbers come from the C forward pass on the exported file
-(`forward_model_int8` in CTest). Before choosing the group size, the same
+(`forward_model_int8` in CTest). With float activations they were 2.0e-2,
+6.3e-3, 4.1e-3 and 0.99988: quantizing the activations roughly doubles the
+differences, and the lowest cosine similarity, on a text of two tokens, is
+closer to the tolerance. In a PyTorch simulation on the same texts, int8
+activations in groups of 64 lowered the lowest cosine similarity from
+0.99975 to 0.99958. Before choosing the group size, the same
 quantization was simulated in PyTorch on twelve texts: one scale per row gave
 a lowest cosine similarity of 0.9992, groups of 128 of 0.99984, of 64 of
 0.99988 and of 32 of 0.99990. Groups of 64 cost 6% more space than per-row
 scales and are as accurate as smaller groups to within 2e-5.
 
-int8 weights save memory: a quarter of the file and of the weights that
-are read. With float activations the arithmetic is the same as for float32
-weights plus the conversion, so they run at about the same speed as float32
-weights, not faster. A first version converted weights inside the dot
-products, for every row, and was a third slower;
-[benchmarks.md](benchmarks.md) has measurements.
+int8 models save memory, a quarter of the file and of the weights that are
+read, and with integer arithmetic they are also faster: about 1.6 times as
+fast as float32 on this laptop ([benchmarks.md](benchmarks.md)). The first
+int8 version kept float activations and converted each block of weights to
+floats for the float kernels; it ran at the speed of float32.
