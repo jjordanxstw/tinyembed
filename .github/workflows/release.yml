@@ -1,0 +1,113 @@
+name: Release
+
+# Builds tinyembed for Linux, macOS and Windows, as a static and as a shared
+# library, each with the headers, the tinyembed-cli tool and the CMake and
+# pkg-config files. For a version tag, it then creates a GitHub release with
+# the archives, their SHA-256 sums and the changelog section as notes.
+# Started by hand, it only builds the archives, to check the workflow.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform.name }} ${{ matrix.linkage }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          # Ubuntu 22.04 links against an older glibc, so the binaries run on
+          # more distributions.
+          - { name: linux-x86_64, runner: ubuntu-22.04 }
+          - { name: linux-aarch64, runner: ubuntu-22.04-arm }
+          - { name: macos-arm64, runner: macos-latest }
+          - { name: windows-x64, runner: windows-latest }
+        linkage: [static, shared]
+    runs-on: ${{ matrix.platform.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configure
+        run: |
+          shared=OFF
+          if [ "${{ matrix.linkage }}" = shared ]; then shared=ON; fi
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=$shared \
+            -DTINYEMBED_BUILD_BENCH=OFF
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Install
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version="${GITHUB_REF_NAME#v}"; else version="dev"; fi
+          name="tinyembed-$version-${{ matrix.platform.name }}-${{ matrix.linkage }}"
+          echo "NAME=$name" >> "$GITHUB_ENV"
+          cmake --install build --config Release --prefix "dist/$name"
+          cp README.md CHANGELOG.md LICENSE "dist/$name/"
+      - name: Run the installed CLI on the fixture model
+        run: |
+          make_fixture=$(find build -type f \( -name make_fixture -o -name make_fixture.exe \) | head -1)
+          "$make_fixture" fixture.temb
+          "dist/$NAME/bin/tinyembed-cli" --version
+          "dist/$NAME/bin/tinyembed-cli" embed fixture.temb "hello world"
+      - name: Package
+        run: |
+          cd dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a -tzip "$NAME.zip" "$NAME" > /dev/null
+          else
+            tar -czf "$NAME.tar.gz" "$NAME"
+          fi
+          rm -r "$NAME"
+          ls -l
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tinyembed-${{ matrix.platform.name }}-${{ matrix.linkage }}
+          path: dist/*
+
+  release:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: tinyembed-*
+          merge-multiple: true
+          path: dist
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Release notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v heading="## [$version]" '
+            index($0, heading) == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "CHANGELOG.md has no section for $version" >&2
+            exit 1
+          fi
+      - name: Create the release
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --verify-tag \
+            --title "tinyembed ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md
