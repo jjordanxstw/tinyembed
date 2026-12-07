@@ -106,14 +106,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CMake package: `cmake --install` writes `tinyembedConfig.cmake` with the
   imported target `tinyembed::tinyembed`, a version file and a relocatable
   `tinyembed.pc` for pkg-config; `examples/cmake` uses it, and a CI job
-  installs the package on Linux (static) and Windows (shared) and builds the
-  example with `find_package` and pkg-config.
+  installs the package on Linux (static and shared) and Windows (shared),
+  builds the example with `find_package` and pkg-config, and runs the
+  installed CLI.
 - `TINYEMBED_MAKE_VERSION`, `TINYEMBED_VERSION_NUMBER` and
   `te_version_number()` for version checks at compile time and run time.
 - `docs/abi.md`, the API and ABI policy (decision record 0013), and a test
   that a shared library exports exactly the declared functions and that every
   global symbol of a static library starts with `te_`; a CI job builds a
   shared library on Linux to run it.
+- Release workflow: for a version tag, it builds static and shared archives
+  for Linux (x86-64 and ARM64), macOS (ARM64) and Windows (x64), tests and
+  runs each, and creates a GitHub release with the archives, their SHA-256
+  sums and the changelog section ([docs/releasing.md](docs/releasing.md)).
+- An installed `tinyembed-cli` finds a shared library in the `lib` directory
+  next to its own, even after the installation is moved.
 
 ### Fixed
 
