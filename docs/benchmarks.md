@@ -21,6 +21,12 @@ hardware with the commands below.
   median. ONNX Runtime and PyTorch pad every text to the longest one (137
   tokens), as `tokenizer(..., padding=True)` does; tinyembed packs the texts
   without padding (`te_embed_batch`, [ADR 0008](adr/0008-contexts-and-packed-batches.md)).
+- **Sorted groups:** for ONNX Runtime and PyTorch, all 16 texts again,
+  sorted by length and sent in groups of four, so that each group is padded
+  only to its own longest text. This is how a careful caller avoids most of
+  the padding (sentence-transformers also sorts texts by length before it
+  makes batches), and it is the fair comparison for tinyembed's packed
+  batch.
 - **Engines:**
   - ONNX Runtime fp32: the model exported to ONNX (opset 17) with PyTorch's
     TorchScript exporter, run with the CPU execution provider and all graph
@@ -40,21 +46,39 @@ Hyper-Threading and 8 efficiency cores), 16 GB of RAM, Windows 11. Every run
 was pinned to the 8 logical processors of the performance cores. tinyembed
 was built with MinGW-w64 GCC 11.2 at `-O3` and used its AVX2 kernels. ONNX
 Runtime 1.32.0, PyTorch 2.15.0 (CPU), transformers 5.26.0, Python 3.13.
-Measured on 2026-12-07 with the AVX2 GELU and softmax
+Measured on 2026-12-08 with the AVX2 GELU and softmax
 ([performance.md](performance.md#exp-and-gelu)).
 
 | Engine | Threads | Single text p50 (ms) | p95 (ms) | Single tokens/s | Batch (ms) | Batch tokens/s |
 |---|---:|---:|---:|---:|---:|---:|
-| ONNX Runtime fp32 | 1 | 15.3 | 62.4 | 1890 | 1023 | 563 |
-| ONNX Runtime int8 | 1 | 5.6 | 27.7 | 4402 | 548 | 1050 |
-| PyTorch fp32 | 1 | 21.6 | 66.7 | 1457 | 1054 | 546 |
-| tinyembed fp32 | 1 | 21.0 | 105.5 | 1230 | 409 | 1409 |
-| tinyembed int8 | 1 | 16.1 | 111.1 | 1239 | 414 | 1390 |
-| ONNX Runtime fp32 | 8 | 8.1 | 22.6 | 3531 | 357 | 1614 |
-| ONNX Runtime int8 | 8 | 4.8 | 14.6 | 6021 | 190 | 3027 |
-| PyTorch fp32 | 8 | 12.3 | 31.5 | 2450 | 377 | 1528 |
-| tinyembed fp32 | 8 | 9.3 | 38.3 | 2904 | 144 | 4011 |
-| tinyembed int8 | 8 | 10.5 | 39.4 | 2615 | 166 | 3467 |
+| ONNX Runtime fp32 | 1 | 15.3 | 58.1 | 1874 | 999 | 577 |
+| ONNX Runtime int8 | 1 | 7.8 | 27.2 | 3942 | 480 | 1201 |
+| PyTorch fp32 | 1 | 21.3 | 68.7 | 1433 | 1045 | 551 |
+| tinyembed fp32 | 1 | 18.6 | 102.5 | 1318 | 387 | 1488 |
+| tinyembed int8 | 1 | 23.9 | 113.5 | 1147 | 450 | 1280 |
+| ONNX Runtime fp32 | 8 | 7.8 | 22.8 | 3708 | 351 | 1640 |
+| ONNX Runtime int8 | 8 | 4.4 | 13.9 | 6722 | 169 | 3407 |
+| PyTorch fp32 | 8 | 11.6 | 27.1 | 2666 | 360 | 1600 |
+| tinyembed fp32 | 8 | 10.2 | 37.2 | 2707 | 134 | 4310 |
+| tinyembed int8 | 8 | 10.3 | 42.2 | 2527 | 158 | 3641 |
+
+The same 16 texts embedded three ways, in tokens per second: in one call
+(padded for ONNX Runtime and PyTorch, packed for tinyembed), in
+length-sorted groups of four, and one text at a time (the single-text
+column above):
+
+| Engine | Threads | One call | Sorted groups of 4 | One text at a time |
+|---|---:|---:|---:|---:|
+| ONNX Runtime fp32 | 1 | 577 | 1620 | 1874 |
+| ONNX Runtime int8 | 1 | 1201 | 3570 | 3942 |
+| PyTorch fp32 | 1 | 551 | 1451 | 1433 |
+| tinyembed fp32 | 1 | 1488 | - | 1318 |
+| tinyembed int8 | 1 | 1280 | - | 1147 |
+| ONNX Runtime fp32 | 8 | 1640 | 4600 | 3708 |
+| ONNX Runtime int8 | 8 | 3407 | 8128 | 6722 |
+| PyTorch fp32 | 8 | 1600 | 3736 | 2666 |
+| tinyembed fp32 | 8 | 4310 | - | 2707 |
+| tinyembed int8 | 8 | 3641 | - | 2527 |
 
 Peak memory of `tinyembed-bench` over a whole run (one thread): 102 MiB
 with the fp32 file (453 MiB) and 48 MiB with the int8 file (125 MiB). The
@@ -71,17 +95,21 @@ fp32 at 990 single and 1086 batch tokens per second on one thread.
 ## Reading the results
 
 - **One text at a time, ONNX Runtime is faster.** Its fp32 model processes
-  about 1.5 times as many tokens per second as tinyembed's on one thread and
-  1.2 times on eight; its int8 model, whose matrix multiplies run on int8
-  activations, more than 3.5 times. The gap is widest on long texts (p95):
+  about 1.4 times as many tokens per second as tinyembed's on one thread and
+  1.4 times on eight; its int8 model, whose matrix multiplies run on int8
+  activations, about 3 times on one thread. The gap is widest on long texts (p95):
   ONNX Runtime's matrix kernels are better tuned than tinyembed's tiles.
   With eight threads, tinyembed fp32 is faster than PyTorch on single texts.
-- **For a batch of texts of different lengths, tinyembed is faster here**,
-  about 2.5 times ONNX Runtime fp32 and PyTorch. That comes from not padding:
-  the padded batch is 16 x 137 = 2,192 positions for 576 real tokens, almost
-  4 times the work. With texts of equal length, or with each text sent alone,
-  the advantage disappears. ONNX Runtime int8 on eight threads comes within
-  a quarter of tinyembed fp32 on the batch despite the padding.
+- **Packing beats one padded call, but not a caller who sorts.** One
+  padded call makes ONNX Runtime and PyTorch compute 16 x 137 = 2,192
+  positions for 576 real tokens, and tinyembed's packed batch is about 2.6
+  times as fast as that. Sorted by length in groups of four, the padding
+  mostly disappears: ONNX Runtime fp32 then runs 7 to 9% faster than
+  tinyembed fp32 (1,620 against 1,488 tokens per second on one thread,
+  4,600 against 4,310 on eight), which is within the 10 to 20% that runs
+  vary on this laptop. ONNX Runtime int8 in sorted groups is about twice as
+  fast as tinyembed. Packing saves the caller the sorting; it does not make
+  the model itself faster.
 - **tinyembed int8 runs at the speed of tinyembed fp32.** Its weights are
   converted to floats one cache-sized block at a time
   ([performance.md](performance.md#int8-weights)); it saves memory (a file
@@ -108,6 +136,8 @@ uv run --project tools tools/export_model.py --quantize int8 --output models/mul
 uv run --project tools --group bench tools/bench_onnx.py \
     --bench build/release/bin/tinyembed-bench --threads 1 --threads 8
 ```
+
+`--sorted-batch N` sets the group size of the sorted groups (default 4).
 
 `tinyembed-bench` also runs on its own, with `--threads`, `--repeat`,
 `--texts FILE` and `--json`:
