@@ -155,6 +155,20 @@ if(TINYEMBED_BUILD_CLI)
         target_link_libraries(tinyembed-cli PRIVATE shell32)
     endif()
     tinyembed_set_warnings(tinyembed-cli)
+    # An installed CLI finds a shared library in the lib directory next to its
+    # own, wherever the installation is moved. Windows looks next to the
+    # executable, where the DLL is installed.
+    if(BUILD_SHARED_LIBS AND NOT WIN32)
+        if(APPLE)
+            set(TINYEMBED_ORIGIN "@loader_path")
+        else()
+            set(TINYEMBED_ORIGIN "$ORIGIN")
+        endif()
+        file(RELATIVE_PATH TINYEMBED_BIN_TO_LIB
+            "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+        set_target_properties(tinyembed-cli PROPERTIES
+            INSTALL_RPATH "${TINYEMBED_ORIGIN}/${TINYEMBED_BIN_TO_LIB}")
+    endif()
 endif()
 
 if(TINYEMBED_BUILD_BENCH)
