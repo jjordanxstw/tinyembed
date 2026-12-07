@@ -23,7 +23,7 @@ static inline void tile(float *y0, float *y1, const int8_t *x0, const int8_t *x1
                         const __m128i *offset4, const float *bias, size_t in_dim,
                         size_t group_size) {
     const size_t n_groups = in_dim / group_size;
-    const __m256i flip = _mm256_set1_epi8((char)0x80);
+    const __m256i flip = _mm256_set1_epi8(-128);
     __m128 acc0 = _mm_setzero_ps(), acc1 = _mm_setzero_ps();
     for (size_t g = 0; g < n_groups; g++) {
         __m256i s0[4], s1[4];
@@ -61,7 +61,7 @@ static inline void tile(float *y0, float *y1, const int8_t *x0, const int8_t *x1
 
 /* offset4[g][j] = 128 * sum of w[j] over group g, for four weight rows `in_dim` apart. */
 static void offsets4(__m128i *offset4, const int8_t *w, size_t in_dim, size_t group_size) {
-    const __m256i v128 = _mm256_set1_epi8((char)0x80);
+    const __m256i v128 = _mm256_set1_epi8(-128);
     for (size_t g = 0; g < in_dim / group_size; g++) {
         __m256i c[4];
         for (size_t j = 0; j < 4; j++) {
