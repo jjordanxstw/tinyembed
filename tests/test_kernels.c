@@ -240,6 +240,26 @@ static void check_kernel_set(const te_kernels *k) {
         }
     }
 
+    /* GELU and softmax: bit for bit the scalar results, for every length and leftover. */
+    static const float edges[] = {0.0f,   -0.0f,  1e-30f, -1e-30f, 3.5f,        -3.5f,     12.0f,
+                                  -12.0f, 30.0f,  -30.0f, 100.0f,  -100.0f,     1e30f,     -1e30f,
+                                  88.0f,  -87.0f, 88.5f,  -87.5f,  88.3762589f, -87.33654f};
+    for (size_t n = 1; n <= MAX_N; n++) {
+        float g_scalar[MAX_N], g_simd[MAX_N], s_scalar[MAX_N], s_simd[MAX_N];
+        for (size_t i = 0; i < n; i++) {
+            const size_t edge = (n * 7 + i) % (2 * COUNT(edges));
+            g_scalar[i] = g_simd[i] = edge < COUNT(edges) ? edges[edge] : 12.0f * uniform();
+            /* Scores spread far enough apart that some exponentials underflow. */
+            s_scalar[i] = s_simd[i] = (n % 3 == 0 ? 120.0f : 8.0f) * uniform();
+        }
+        te_gelu(g_scalar, n);
+        k->gelu(g_simd, n);
+        CHECK(memcmp(g_scalar, g_simd, n * sizeof g_simd[0]) == 0);
+        te_softmax(s_scalar, n);
+        k->softmax(s_simd, n);
+        CHECK(memcmp(s_scalar, s_simd, n * sizeof s_simd[0]) == 0);
+    }
+
     /* te_linear_with: each output equals k->dot exactly, however the outputs are split. */
     const size_t in_dims[] = {1, 7, 8, 16, 24, 37, MAX_N};
     for (size_t t = 0; t < sizeof in_dims / sizeof in_dims[0]; t++) {

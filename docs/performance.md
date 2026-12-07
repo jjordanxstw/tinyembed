@@ -37,9 +37,9 @@ costs a few microseconds, so very short texts gain less than long ones.
 
 ## SIMD kernels
 
-The dot product, the matrix multiply with transposed weights and the axpy
-of attention have SIMD versions, chosen per context when it is created
-([ADR 0010](adr/0010-simd-kernels-with-runtime-dispatch.md)):
+The dot product, the matrix multiply with transposed weights, the axpy
+of attention, GELU and softmax have SIMD versions, chosen per context when
+it is created ([ADR 0010](adr/0010-simd-kernels-with-runtime-dispatch.md)):
 
 | Kernels | Where | When |
 |---|---|---|
@@ -87,6 +87,18 @@ comparison with PyTorch is unchanged (largest difference 1.4e-6 on hidden
 states, 1.4e-7 on embeddings), and on Windows a single thread runs about
 twice as fast. The kernel test checks both functions against double
 precision over their whole range.
+
+With AVX2, GELU and the exponentials of softmax run eight values at a time
+(`gelu` and `softmax` in `te_kernels`). Unlike the dot products, they give
+exactly the scalar results: each lane performs the same multiplications,
+additions and division in the same order, without fused multiply-add, and
+the softmax sum is still added up in order in double precision. The kernel
+test compares them with the scalar functions bit for bit, edge cases
+included (underflow, overflow, signed zeros). On the i5-12500H this made
+the benchmark about 30% faster on single texts and 45 to 55% faster on the
+batch, with one thread or eight ([benchmarks.md](benchmarks.md)): with
+MinGW, the element-wise work had taken a quarter to a third of the time.
+ARM64 uses the scalar versions.
 
 ## int8 weights
 

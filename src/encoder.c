@@ -433,6 +433,7 @@ static void add_norm(te_context *ctx, float *x, const float *residual, const flo
 }
 
 typedef struct gelu_job {
+    const te_kernels *kernels;
     float *x;
     size_t dim;
 } gelu_job;
@@ -440,7 +441,7 @@ typedef struct gelu_job {
 static void gelu_task(void *arg, size_t begin, size_t end, size_t thread) {
     const gelu_job *j = arg;
     (void)thread;
-    te_gelu(j->x + begin * j->dim, (end - begin) * j->dim);
+    j->kernels->gelu(j->x + begin * j->dim, (end - begin) * j->dim);
 }
 
 /* ---- Forward pass ----------------------------------------------------------- */
@@ -508,7 +509,7 @@ static void attention_task(void *arg, size_t begin, size_t end, size_t thread) {
         for (size_t j = 0; j < n; j++) {
             scores[j] = k->dot(q, ctx->key + (start + j) * h + column, head_size) * scale;
         }
-        te_softmax(scores, n);
+        k->softmax(scores, n);
         float *out = ctx->attention + i * h + column;
         memset(out, 0, head_size * sizeof *out);
         for (size_t j = 0; j < n; j++) {
@@ -542,7 +543,7 @@ static void encoder_block(te_context *ctx, const layer_weights *layer, size_t n_
     /* hidden = LayerNorm(GELU(residual W1^T + b1) W2^T + b2 + residual) */
     linear(ctx, ctx->intermediate, ctx->residual, &w[INTERMEDIATE_WEIGHT], w[INTERMEDIATE_BIAS].f32,
            n_tokens, h, inter);
-    gelu_job gelu = {ctx->intermediate, inter};
+    gelu_job gelu = {ctx->kernels, ctx->intermediate, inter};
     parallel(ctx, gelu_task, &gelu, n_tokens);
     linear(ctx, ctx->hidden, ctx->intermediate, &w[OUTPUT_WEIGHT], w[OUTPUT_BIAS].f32, n_tokens,
            inter, h);
