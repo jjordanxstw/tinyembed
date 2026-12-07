@@ -9,7 +9,9 @@ Every engine goes from text to normalized embedding: tokenization, the
 model, mean pooling and L2 normalization. Each text of apps/bench/texts.txt
 is embedded alone (`--repeat` timed runs after `--warmup` untimed ones),
 then all texts as one batch (padded for ONNX Runtime and PyTorch, packed
-for tinyembed). The model is exported to ONNX on first use; ONNX Runtime
+for tinyembed), and, for ONNX Runtime and PyTorch, all texts again sorted
+by length in groups of `--sorted-batch`, so that each group pads only to
+its own longest text. The model is exported to ONNX on first use; ONNX Runtime
 also runs a dynamically quantized int8 copy, and tinyembed its int8 export
 if `--model-int8` exists. Results go to stdout as a Markdown table; see
 docs/benchmarks.md for how to read them.
@@ -83,8 +85,51 @@ def format_table(rows: list[tuple[str, int, dict]]) -> str:
     return "\n".join(lines)
 
 
-def time_engine(embed, texts: list[str], n_tokens: int, repeat: int, warmup: int) -> dict:
-    """Times embed(list_of_texts) on each text alone and on all texts at once."""
+def sorted_batches(lengths: list[int], size: int) -> list[list[int]]:
+    """Indices of the texts sorted by length, in groups of `size`.
+
+    Each group is padded only to its own longest text, which is how a caller
+    avoids most of the padding (sentence-transformers also sorts by length
+    before it makes batches).
+    """
+    order = sorted(range(len(lengths)), key=lambda i: lengths[i])
+    return [order[i : i + size] for i in range(0, len(order), size)]
+
+
+def format_strategy_table(rows: list[tuple[str, int, dict]]) -> str:
+    """Tokens per second of each way of embedding all texts, as a Markdown table.
+
+    "One call" is one padded batch for ONNX Runtime and PyTorch and one packed
+    batch for tinyembed; "Sorted groups" exists only for the padding engines.
+    """
+    sizes = {s["sorted"]["size"] for _, _, s in rows if "sorted" in s}
+    size = f" of {sizes.pop()}" if len(sizes) == 1 else ""
+    lines = [
+        f"| Engine | Threads | One call | Sorted groups{size} | One text at a time |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for engine, threads, s in rows:
+        grouped = f"{s['sorted']['tokens_per_s']:.0f}" if "sorted" in s else "-"
+        lines.append(
+            f"| {engine} | {threads} | {s['batch']['tokens_per_s']:.0f} | {grouped} "
+            f"| {s['single']['tokens_per_s']:.0f} |"
+        )
+    return "\n".join(lines)
+
+
+def time_engine(
+    embed,
+    texts: list[str],
+    n_tokens: int,
+    repeat: int,
+    warmup: int,
+    groups: list[list[int]] | None = None,
+) -> dict:
+    """Times embed(list_of_texts) on each text alone and on all texts at once.
+
+    With `groups` (from sorted_batches), also times all texts embedded group
+    by group, and adds it to the summary as "sorted".
+    """
     single = []
     for text in texts:
         for run in range(warmup + repeat):
@@ -98,7 +143,22 @@ def time_engine(embed, texts: list[str], n_tokens: int, repeat: int, warmup: int
         embed(texts)
         if run >= warmup:
             batch.append((time.perf_counter() - start) * 1000)
-    return summarize(single, batch, len(texts), n_tokens, repeat)
+    summary = summarize(single, batch, len(texts), n_tokens, repeat)
+    if groups:
+        grouped = []
+        for run in range(warmup + repeat):
+            start = time.perf_counter()
+            for group in groups:
+                embed([texts[i] for i in group])
+            if run >= warmup:
+                grouped.append((time.perf_counter() - start) * 1000)
+        median = percentile(grouped, 50)
+        summary["sorted"] = {
+            "size": max(len(group) for group in groups),
+            "median_ms": median,
+            "tokens_per_s": n_tokens / median * 1000,
+        }
+    return summary
 
 
 def run_tinyembed(
@@ -173,6 +233,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--threads", type=int, action="append", help="repeatable; default 1")
     parser.add_argument("--repeat", type=int, default=10)
     parser.add_argument("--warmup", type=int, default=2)
+    parser.add_argument(
+        "--sorted-batch",
+        type=int,
+        default=4,
+        help="group size for the length-sorted batches of ONNX Runtime and PyTorch",
+    )
     args = parser.parse_args(argv)
 
     import onnxruntime as ort
@@ -184,7 +250,9 @@ def main(argv: list[str] | None = None) -> None:
     texts = load_texts(args.texts)
     tokenizer = AutoTokenizer.from_pretrained(DEFAULT_MODEL, revision=DEFAULT_REVISION)
     encode = {"truncation": True, "max_length": MAX_TOKENS}
-    n_tokens = sum(len(ids) for ids in tokenizer(texts, **encode)["input_ids"])
+    lengths = [len(ids) for ids in tokenizer(texts, **encode)["input_ids"]]
+    n_tokens = sum(lengths)
+    groups = sorted_batches(lengths, args.sorted_batch)
     if not args.onnx.exists():
         export_onnx(args.onnx)
     onnx_int8 = args.onnx.with_name(args.onnx.stem + "-int8.onnx")
@@ -214,16 +282,10 @@ def main(argv: list[str] | None = None) -> None:
                 (hidden,) = session.run(None, feed)
                 return mean_pool(hidden, inputs["attention_mask"])
 
-            rows.append(
-                (name, threads, time_engine(embed_onnx, texts, n_tokens, args.repeat, args.warmup))
-            )
-        rows.append(
-            (
-                "PyTorch fp32",
-                threads,
-                time_engine(embed_torch, texts, n_tokens, args.repeat, args.warmup),
-            )
-        )
+            timing = time_engine(embed_onnx, texts, n_tokens, args.repeat, args.warmup, groups)
+            rows.append((name, threads, timing))
+        timing = time_engine(embed_torch, texts, n_tokens, args.repeat, args.warmup, groups)
+        rows.append(("PyTorch fp32", threads, timing))
         for name, path in (("tinyembed fp32", args.model), ("tinyembed int8", args.model_int8)):
             if path.exists():
                 result = run_tinyembed(
@@ -237,6 +299,8 @@ def main(argv: list[str] | None = None) -> None:
         f"transformers {transformers.__version__}"
     )
     print(format_table(rows))
+    print()
+    print(format_strategy_table(rows))
 
 
 if __name__ == "__main__":

@@ -50,3 +50,36 @@ def test_mean_pool_ignores_padding_and_normalizes():
     hidden = np.array([[[3.0, 0.0], [0.0, 4.0], [100.0, 100.0]]], dtype=np.float32)
     mask = np.array([[1, 1, 0]])
     np.testing.assert_allclose(bench_onnx.mean_pool(hidden, mask), [[0.6, 0.8]], rtol=1e-6)
+
+
+def test_sorted_batches_groups_texts_of_similar_length():
+    lengths = [30, 5, 12, 8, 50, 7]
+    groups = bench_onnx.sorted_batches(lengths, 4)
+    assert groups == [[1, 5, 3, 2], [0, 4]]
+    assert sorted(i for group in groups for i in group) == list(range(len(lengths)))
+
+
+def test_time_engine_times_the_sorted_groups():
+    calls = []
+
+    def embed(batch):
+        calls.append(list(batch))
+
+    texts = ["a b c", "a", "a b"]
+    groups = bench_onnx.sorted_batches([3, 1, 2], 2)
+    summary = bench_onnx.time_engine(embed, texts, 6, repeat=1, warmup=0, groups=groups)
+    assert summary["sorted"]["size"] == 2
+    assert summary["sorted"]["tokens_per_s"] > 0
+    # Each text alone, then all at once, then the two sorted groups.
+    assert calls[-2:] == [["a", "a b"], ["a b c"]]
+
+
+def test_format_strategy_table():
+    padded = bench_onnx.summarize([1.0], [10.0], 1, 10, 1)
+    padded["sorted"] = {"size": 4, "median_ms": 5.0, "tokens_per_s": 2000.0}
+    packed = bench_onnx.summarize([2.0], [4.0], 1, 10, 1)
+    table = bench_onnx.format_strategy_table([("onnx", 1, padded), ("tinyembed", 1, packed)])
+    lines = table.splitlines()
+    assert lines[0] == "| Engine | Threads | One call | Sorted groups of 4 | One text at a time |"
+    assert lines[2] == "| onnx | 1 | 1000 | 2000 | 10000 |"
+    assert lines[3] == "| tinyembed | 1 | 2500 | - | 5000 |"
