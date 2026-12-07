@@ -40,40 +40,48 @@ Hyper-Threading and 8 efficiency cores), 16 GB of RAM, Windows 11. Every run
 was pinned to the 8 logical processors of the performance cores. tinyembed
 was built with MinGW-w64 GCC 11.2 at `-O3` and used its AVX2 kernels. ONNX
 Runtime 1.32.0, PyTorch 2.15.0 (CPU), transformers 5.26.0, Python 3.13.
-`tinyembed-bench` was commit `5cae9f3` plus this page's branch.
+Measured on 2026-12-07 with the AVX2 GELU and softmax
+([performance.md](performance.md#exp-and-gelu)).
 
 | Engine | Threads | Single text p50 (ms) | p95 (ms) | Single tokens/s | Batch (ms) | Batch tokens/s |
 |---|---:|---:|---:|---:|---:|---:|
-| ONNX Runtime fp32 | 1 | 15.8 | 60.3 | 1855 | 1004 | 574 |
-| ONNX Runtime int8 | 1 | 6.0 | 27.1 | 4444 | 477 | 1207 |
-| PyTorch fp32 | 1 | 20.8 | 65.4 | 1452 | 1039 | 554 |
-| tinyembed fp32 | 1 | 21.0 | 140.3 | 990 | 531 | 1086 |
-| tinyembed int8 | 1 | 19.2 | 138.0 | 1022 | 533 | 1080 |
-| ONNX Runtime fp32 | 8 | 9.8 | 25.0 | 3378 | 349 | 1649 |
-| ONNX Runtime int8 | 8 | 4.0 | 12.6 | 6896 | 161 | 3580 |
-| PyTorch fp32 | 8 | 10.8 | 28.4 | 2909 | 334 | 1726 |
-| tinyembed fp32 | 8 | 12.3 | 47.2 | 2321 | 166 | 3480 |
-| tinyembed int8 | 8 | 9.6 | 47.3 | 2488 | 197 | 2930 |
+| ONNX Runtime fp32 | 1 | 15.3 | 62.4 | 1890 | 1023 | 563 |
+| ONNX Runtime int8 | 1 | 5.6 | 27.7 | 4402 | 548 | 1050 |
+| PyTorch fp32 | 1 | 21.6 | 66.7 | 1457 | 1054 | 546 |
+| tinyembed fp32 | 1 | 21.0 | 105.5 | 1230 | 409 | 1409 |
+| tinyembed int8 | 1 | 16.1 | 111.1 | 1239 | 414 | 1390 |
+| ONNX Runtime fp32 | 8 | 8.1 | 22.6 | 3531 | 357 | 1614 |
+| ONNX Runtime int8 | 8 | 4.8 | 14.6 | 6021 | 190 | 3027 |
+| PyTorch fp32 | 8 | 12.3 | 31.5 | 2450 | 377 | 1528 |
+| tinyembed fp32 | 8 | 9.3 | 38.3 | 2904 | 144 | 4011 |
+| tinyembed int8 | 8 | 10.5 | 39.4 | 2615 | 166 | 3467 |
 
 Peak memory of `tinyembed-bench` over a whole run (one thread): 102 MiB
 with the fp32 file (453 MiB) and 48 MiB with the int8 file (125 MiB). The
 files are memory-mapped, so only the parts that are used are read; loading
 takes about 10 ms.
 
+Before the AVX2 GELU and softmax, the same build of `tinyembed-bench` run
+back to back on the same machine gave 996 single and 930 batch tokens per
+second on one thread (now 1314 and 1458), and 1895 and 2795 on eight (now
+2448 and 4064): about 30% more on single texts and 45 to 55% more on the
+batch. The first version of this page, measured on 2026-12-05, had tinyembed
+fp32 at 990 single and 1086 batch tokens per second on one thread.
+
 ## Reading the results
 
 - **One text at a time, ONNX Runtime is faster.** Its fp32 model processes
-  about 1.9 times as many tokens per second as tinyembed's on one thread and
-  1.5 times on eight; its int8 model, whose matrix multiplies run on int8
-  activations, more than 4 times. The gap is widest on long texts (p95):
-  ONNX Runtime's matrix and attention kernels are better tuned than
-  tinyembed's tiles.
+  about 1.5 times as many tokens per second as tinyembed's on one thread and
+  1.2 times on eight; its int8 model, whose matrix multiplies run on int8
+  activations, more than 3.5 times. The gap is widest on long texts (p95):
+  ONNX Runtime's matrix kernels are better tuned than tinyembed's tiles.
+  With eight threads, tinyembed fp32 is faster than PyTorch on single texts.
 - **For a batch of texts of different lengths, tinyembed is faster here**,
-  about twice ONNX Runtime fp32 and PyTorch. That comes from not padding:
+  about 2.5 times ONNX Runtime fp32 and PyTorch. That comes from not padding:
   the padded batch is 16 x 137 = 2,192 positions for 576 real tokens, almost
   4 times the work. With texts of equal length, or with each text sent alone,
-  the advantage disappears. ONNX Runtime int8 on eight threads is as fast as
-  tinyembed fp32 on the batch despite the padding.
+  the advantage disappears. ONNX Runtime int8 on eight threads comes within
+  a quarter of tinyembed fp32 on the batch despite the padding.
 - **tinyembed int8 runs at the speed of tinyembed fp32.** Its weights are
   converted to floats one cache-sized block at a time
   ([performance.md](performance.md#int8-weights)); it saves memory (a file

@@ -131,6 +131,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Before 1.0 the shared library's soname carries the minor version
   (`libtinyembed.so.0.1`), since a minor release may break the ABI.
+- With AVX2, GELU and softmax run eight values at a time, with exactly the
+  scalar results; on the benchmark laptop single texts embed about 30%
+  faster and batches 45 to 55% faster
+  ([docs/performance.md](docs/performance.md#exp-and-gelu)).
 
 - The Python tools need Python 3.11 or newer (transformers 5 requires it).
 - The `reference` dependency group of the Python tools includes PyTorch, from

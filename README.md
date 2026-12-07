@@ -29,8 +29,8 @@ tinyembed goes the other way:
   and every layer of the forward pass is compared with PyTorch: the
   embeddings agree to within 2e-7 (cosine similarity 1 - 1e-12).
 - **Measured honestly.** On a laptop, ONNX Runtime embeds single texts about
-  twice as fast; tinyembed is about twice as fast on batches of texts of
-  different lengths, because it does not pad them
+  1.5 times as fast on one thread; tinyembed is about 2.5 times as fast on
+  batches of texts of different lengths, because it does not pad them
   ([benchmarks](docs/benchmarks.md)).
 
 The first target model is
