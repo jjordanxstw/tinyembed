@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-07
+
+The first release: static and shared builds for Linux (x86-64, ARM64),
+macOS (ARM64) and Windows (x64) on the GitHub release page.
+
 ### Added
 
 - C11 library skeleton with a generated version header and export macros.
@@ -139,3 +144,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Python tools need Python 3.11 or newer (transformers 5 requires it).
 - The `reference` dependency group of the Python tools includes PyTorch, from
   its CPU-only package index.
+
+[Unreleased]: https://github.com/jjordanxstw/tinyembed/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/jjordanxstw/tinyembed/releases/tag/v0.1.0
