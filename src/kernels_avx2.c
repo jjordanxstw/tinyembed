@@ -10,6 +10,11 @@
  * rows by four outputs, eight independent accumulators that keep both FMA
  * units busy, over blocks of outputs whose weights stay in cache while every
  * row passes through them.
+ *
+ * GELU and the exponentials of softmax repeat the scalar code of kernels.c
+ * eight values at a time: the same multiplications, additions and divisions
+ * in the same order, never fused, so every value is bit for bit the scalar
+ * result. Leftover values go through the scalar functions.
  */
 #include "kernels.h"
 
@@ -156,7 +161,107 @@ static void axpy_avx2(float *y, float a, const float *x, size_t n) {
     }
 }
 
-const te_kernels te_kernels_avx2 = {"avx2", dot_avx2, linear_block_avx2, axpy_avx2};
+#define SET(v) _mm256_set1_ps(v)
+#define MUL(a, b) _mm256_mul_ps(a, b)
+#define ADD(a, b) _mm256_add_ps(a, b)
+#define SUB(a, b) _mm256_sub_ps(a, b)
+
+/* te_exp of eight values. */
+static inline __m256 exp_avx2(__m256 x) {
+    const __m256 underflow = _mm256_cmp_ps(x, SET(-87.33654f), _CMP_LT_OQ);
+    x = _mm256_min_ps(x, SET(88.3762589f));
+    const __m256 half =
+        _mm256_blendv_ps(SET(-0.5f), SET(0.5f), _mm256_cmp_ps(x, _mm256_setzero_ps(), _CMP_GE_OQ));
+    const __m256i n = _mm256_cvttps_epi32(ADD(MUL(x, SET(1.44269504088896341f)), half));
+    const __m256 nf = _mm256_cvtepi32_ps(n);
+    __m256 r = SUB(x, MUL(nf, SET(0.693359375f)));
+    r = SUB(r, MUL(nf, SET(-2.12194440e-4f)));
+    __m256 p = SET(1.9875691500e-4f);
+    p = ADD(MUL(p, r), SET(1.3981999507e-3f));
+    p = ADD(MUL(p, r), SET(8.3334519073e-3f));
+    p = ADD(MUL(p, r), SET(4.1665795894e-2f));
+    p = ADD(MUL(p, r), SET(1.6666665459e-1f));
+    p = ADD(MUL(p, r), SET(5.0000001201e-1f));
+    p = ADD(ADD(MUL(p, MUL(r, r)), r), SET(1.0f));
+    const __m256 scale =
+        _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_add_epi32(n, _mm256_set1_epi32(127)), 23));
+    return _mm256_andnot_ps(underflow, MUL(p, scale));
+}
+
+static void gelu_avx2(float *x, size_t n) {
+    const __m256 one = SET(1.0f);
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        const __m256 v = _mm256_loadu_ps(x + i);
+        /* erfc(z) for z = |x| / sqrt(2), as erfc_nonnegative computes it. */
+        const __m256 z = MUL(_mm256_andnot_ps(SET(-0.0f), v), SET(TE_SQRT1_2));
+        const __m256 t = _mm256_div_ps(one, ADD(one, MUL(SET(0.5f), z)));
+        __m256 p = SET(0.17087277f);
+        p = SUB(MUL(p, t), SET(0.82215223f));
+        p = ADD(MUL(p, t), SET(1.48851587f));
+        p = SUB(MUL(p, t), SET(1.13520398f));
+        p = ADD(MUL(p, t), SET(0.27886807f));
+        p = SUB(MUL(p, t), SET(0.18628806f));
+        p = ADD(MUL(p, t), SET(0.09678418f));
+        p = ADD(MUL(p, t), SET(0.37409196f));
+        p = ADD(MUL(p, t), SET(1.00002368f));
+        p = SUB(MUL(p, t), SET(1.26551223f));
+        const __m256 tail = MUL(SET(0.5f), MUL(t, exp_avx2(SUB(p, MUL(z, z)))));
+        const __m256 negative = _mm256_cmp_ps(v, _mm256_setzero_ps(), _CMP_LT_OQ);
+        _mm256_storeu_ps(x + i, MUL(v, _mm256_blendv_ps(SUB(one, tail), tail, negative)));
+    }
+    if (i < n) {
+        te_gelu(x + i, n - i);
+    }
+}
+
+static void softmax_avx2(float *x, size_t n) {
+    /* The largest value; the order of comparisons does not change it. */
+    size_t i = 0;
+    float max = x[0];
+    if (n >= 8) {
+        __m256 m = _mm256_loadu_ps(x);
+        for (i = 8; i + 8 <= n; i += 8) {
+            m = _mm256_max_ps(m, _mm256_loadu_ps(x + i));
+        }
+        float lanes[8];
+        _mm256_storeu_ps(lanes, m);
+        for (int j = 0; j < 8; j++) {
+            max = lanes[j] > max ? lanes[j] : max;
+        }
+    }
+    for (; i < n; i++) {
+        max = x[i] > max ? x[i] : max;
+    }
+    const __m256 shift = SET(max);
+    for (i = 0; i + 8 <= n; i += 8) {
+        _mm256_storeu_ps(x + i, exp_avx2(SUB(_mm256_loadu_ps(x + i), shift)));
+    }
+    for (; i < n; i++) {
+        x[i] = te_exp(x[i] - max);
+    }
+    /* Summed in order in double precision, as te_softmax does. */
+    double sum = 0.0;
+    for (i = 0; i < n; i++) {
+        sum += x[i];
+    }
+    const float inv_sum = (float)(1.0 / sum);
+    const __m256 inv = SET(inv_sum);
+    for (i = 0; i + 8 <= n; i += 8) {
+        _mm256_storeu_ps(x + i, MUL(_mm256_loadu_ps(x + i), inv));
+    }
+    for (; i < n; i++) {
+        x[i] *= inv_sum;
+    }
+}
+
+#undef SET
+#undef MUL
+#undef ADD
+#undef SUB
+
+const te_kernels te_kernels_avx2 = {"avx2",    dot_avx2,  linear_block_avx2,
+                                    axpy_avx2, gelu_avx2, softmax_avx2};
 
 #else
 /* ISO C does not allow an empty file. */

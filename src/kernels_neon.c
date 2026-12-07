@@ -126,7 +126,9 @@ static void axpy_neon(float *y, float a, const float *x, size_t n) {
     }
 }
 
-const te_kernels te_kernels_neon = {"neon", dot_neon, linear_block_neon, axpy_neon};
+/* GELU and softmax use the scalar code, which compilers vectorize poorly on ARM64 too. */
+const te_kernels te_kernels_neon = {"neon",    dot_neon, linear_block_neon,
+                                    axpy_neon, te_gelu,  te_softmax};
 
 #else
 /* ISO C does not allow an empty file. */

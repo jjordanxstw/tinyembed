@@ -11,6 +11,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* 1 / sqrt(2), for GELU. */
+#define TE_SQRT1_2 0.70710678118654752440f
+
 /* Dot product of two vectors of `n` floats, summed in order in single precision. */
 float te_dot(const float *a, const float *b, size_t n);
 
@@ -89,7 +92,9 @@ void te_l2_normalize(float *x, size_t n);
  * The kernels that have SIMD versions. Within one set, every output of
  * linear_block is computed exactly as `dot` computes it (plus the bias), so
  * results do not depend on how the outputs are split between calls, blocks
- * or threads.
+ * or threads. `gelu` and `softmax` give exactly the results of te_gelu and
+ * te_softmax in every set: the SIMD versions perform the same operations in
+ * the same order, lane by lane.
  */
 typedef struct te_kernels {
     const char *name; /* "scalar", "avx2" or "neon" */
@@ -102,6 +107,8 @@ typedef struct te_kernels {
     void (*linear_block)(float *y, size_t y_stride, const float *x, const float *w,
                          const float *bias, size_t rows, size_t in_dim, size_t n_out);
     void (*axpy)(float *y, float a, const float *x, size_t n);
+    void (*gelu)(float *x, size_t n);
+    void (*softmax)(float *x, size_t n);
 } te_kernels;
 
 /*

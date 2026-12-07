@@ -17,9 +17,6 @@
 #endif
 #endif
 
-/* 1 / sqrt(2), for GELU. */
-#define TE_SQRT1_2 0.70710678118654752440f
-
 float te_exp(float x) {
     if (x < -87.33654f) {
         return 0.0f; /* below the smallest normal float */
@@ -211,7 +208,8 @@ void te_l2_normalize(float *x, size_t n) {
     }
 }
 
-const te_kernels te_kernels_scalar = {"scalar", te_dot, linear_block_scalar, te_axpy};
+const te_kernels te_kernels_scalar = {"scalar", te_dot,  linear_block_scalar,
+                                      te_axpy,  te_gelu, te_softmax};
 
 #if defined(TE_KERNELS_AVX2)
 int te_cpu_has_avx2(void) {
