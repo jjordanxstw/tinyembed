@@ -2,6 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-12-05
+- Amended by: [ADR 0014](0014-int8-activations-in-the-int8-matrix-multiply.md)
+  (activations are quantized too)
 
 ## Context
 
