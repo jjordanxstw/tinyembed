@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The ONNX Runtime comparison (`tools/bench_onnx.py`) also times ONNX
+  Runtime and PyTorch on texts sorted by length in groups
+  (`--sorted-batch`, default 4). The benchmarks page and the README compare
+  tinyembed's packed batches with that, not only with one padded call:
+  ONNX Runtime fp32 in sorted groups is as fast as tinyembed within the
+  noise, and its int8 model about twice as fast.
+
 ## [0.1.0] - 2026-12-07
 
 The first release: static and shared builds for Linux (x86-64, ARM64),
