@@ -27,7 +27,7 @@ static inline void tile(float *y0, float *y1, const int8_t *x0, const int8_t *x1
     __m128 acc0 = _mm_setzero_ps(), acc1 = _mm_setzero_ps();
     for (size_t g = 0; g < n_groups; g++) {
         __m256i s0[4], s1[4];
-        for (int j = 0; j < 4; j++) {
+        for (size_t j = 0; j < 4; j++) {
             s0[j] = _mm256_setzero_si256();
             s1[j] = _mm256_setzero_si256();
         }
@@ -38,7 +38,7 @@ static inline void tile(float *y0, float *y1, const int8_t *x0, const int8_t *x1
             const __m256i xv1 =
                 x1 != NULL ? _mm256_xor_si256(_mm256_loadu_si256((const __m256i *)(x1 + i)), flip)
                            : xv0;
-            for (int j = 0; j < 4; j++) {
+            for (size_t j = 0; j < 4; j++) {
                 const __m256i wv = _mm256_loadu_si256((const __m256i *)(w + j * in_dim + i));
                 s0[j] = _mm256_dpbusd_avx_epi32(s0[j], xv0, wv);
                 if (x1 != NULL) {
@@ -64,7 +64,7 @@ static void offsets4(__m128i *offset4, const int8_t *w, size_t in_dim, size_t gr
     const __m256i v128 = _mm256_set1_epi8((char)0x80);
     for (size_t g = 0; g < in_dim / group_size; g++) {
         __m256i c[4];
-        for (int j = 0; j < 4; j++) {
+        for (size_t j = 0; j < 4; j++) {
             c[j] = _mm256_setzero_si256();
             for (size_t i = g * group_size; i < (g + 1) * group_size; i += 32) {
                 const __m256i wv = _mm256_loadu_si256((const __m256i *)(w + j * in_dim + i));
