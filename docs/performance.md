@@ -43,6 +43,7 @@ it is created ([ADR 0010](adr/0010-simd-kernels-with-runtime-dispatch.md)):
 
 | Kernels | Where | When |
 |---|---|---|
+| `avxvnni` | `src/kernels_avx2.c`, `src/kernels_avxvnni.c` | x86-64 with AVX2 and AVX-VNNI: the AVX2 set with an AVX-VNNI int8 matrix multiply |
 | `avx2` | `src/kernels_avx2.c` | x86-64, if CPUID reports AVX2 and FMA and the OS saves AVX registers |
 | `neon` | `src/kernels_neon.c` | ARM64 (always) |
 | `scalar` | `src/kernels.c` | otherwise, or when `TINYEMBED_SIMD=0` is set |

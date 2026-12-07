@@ -275,8 +275,8 @@ TINYEMBED_EXPORT size_t te_context_threads(const te_context *ctx);
 
 /*
  * Returns the name of the matrix kernels that `ctx` uses, chosen for the CPU
- * when the context was created: "avx2" (x86-64 with AVX2 and FMA), "neon"
- * (ARM64) or "scalar". Setting the environment variable TINYEMBED_SIMD to 0
+ * when the context was created: "avxvnni" (x86-64 with AVX2, FMA and
+ * AVX-VNNI), "avx2" (x86-64 with AVX2 and FMA), "neon" (ARM64) or "scalar". Setting the environment variable TINYEMBED_SIMD to 0
  * before creating a context forces "scalar". SIMD kernels sum in a different
  * order, so their results differ from the scalar ones by rounding (see
  * docs/performance.md). Returns "" if `ctx` is NULL. The string is static.
