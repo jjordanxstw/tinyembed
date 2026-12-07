@@ -12,9 +12,10 @@ optimised.
 
 > **Status:** Phases 1 to 5 are done: export (fp32 or int8), tokenizer,
 > forward pass matching PyTorch to within 2e-7 per embedding value, threads
-> and AVX2/NEON kernels, a CMake package, and examples in Go and Python. The
-> version is still 0.x, so a minor release may change the API
-> ([docs/abi.md](docs/abi.md)).
+> and AVX2/NEON kernels, a CMake package, and examples in Go and Python.
+> [v0.1.0](https://github.com/jjordanxstw/tinyembed/releases/tag/v0.1.0) has
+> prebuilt libraries for Linux, macOS and Windows. The version is still 0.x,
+> so a minor release may change the API ([docs/abi.md](docs/abi.md)).
 
 ## Why
 
@@ -134,8 +135,15 @@ per-configuration folder, for example `build/dev/bin/Debug/`.
 
 ## Using tinyembed in a project
 
-`cmake --install` writes the library, its headers, a CMake package and a
-pkg-config file:
+The [latest release](https://github.com/jjordanxstw/tinyembed/releases/latest)
+has prebuilt archives for Linux (x86-64, ARM64), macOS (ARM64) and Windows
+(x64), each as a static and a shared library. An archive is an
+installation prefix with the headers, the library, `tinyembed-cli`, the
+CMake package and the pkg-config file, and can be unpacked anywhere
+([docs/releasing.md](docs/releasing.md)). Point `CMAKE_PREFIX_PATH` or
+`PKG_CONFIG_PATH` at it as below.
+
+To build it yourself, `cmake --install` writes the same files:
 
 ```bash
 cmake --preset release && cmake --build --preset release
