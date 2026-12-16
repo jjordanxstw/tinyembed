@@ -62,7 +62,7 @@ also has ARM64 Linux, macOS and Windows archives):
 
 ```bash
 # 1. The tool: unpack the release archive
-curl -LO https://github.com/jjordanxstw/tinyembed/releases/download/v0.2.0/tinyembed-0.2.0-linux-x86_64-static.tar.gz
+curl -fLO https://github.com/jjordanxstw/tinyembed/releases/download/v0.2.0/tinyembed-0.2.0-linux-x86_64-static.tar.gz
 tar xzf tinyembed-0.2.0-linux-x86_64-static.tar.gz
 
 # 2. The model: export multilingual-e5-small from Hugging Face (needs uv;
