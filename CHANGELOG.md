@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
 ### Added
 
 - An `avxvnni` kernel set, chosen at run time on x86-64 CPUs with AVX-VNNI:
@@ -166,5 +168,6 @@ macOS (ARM64) and Windows (x64) on the GitHub release page.
 - The `reference` dependency group of the Python tools includes PyTorch, from
   its CPU-only package index.
 
-[Unreleased]: https://github.com/jjordanxstw/tinyembed/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jjordanxstw/tinyembed/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jjordanxstw/tinyembed/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jjordanxstw/tinyembed/releases/tag/v0.1.0
