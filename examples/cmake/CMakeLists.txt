@@ -6,7 +6,7 @@
 cmake_minimum_required(VERSION 3.21)
 project(tinyembed_example LANGUAGES C)
 
-find_package(tinyembed 0.1 REQUIRED)
+find_package(tinyembed 0.2 REQUIRED)
 
 add_executable(similarity similarity.c)
 target_link_libraries(similarity PRIVATE tinyembed::tinyembed)

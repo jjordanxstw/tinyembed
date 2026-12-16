@@ -69,8 +69,8 @@ with:
 ```c
 #include <tinyembed/tinyembed.h>
 
-#if TINYEMBED_VERSION_NUMBER < TINYEMBED_MAKE_VERSION(0, 1, 0)
-#error "tinyembed 0.1 or newer is needed"
+#if TINYEMBED_VERSION_NUMBER < TINYEMBED_MAKE_VERSION(0, 2, 0)
+#error "tinyembed 0.2 or newer is needed"
 #endif
 
 /* At run time, with a shared library: */
