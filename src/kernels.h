@@ -109,6 +109,19 @@ typedef struct te_kernels {
     void (*axpy)(float *y, float a, const float *x, size_t n);
     void (*gelu)(float *x, size_t n);
     void (*softmax)(float *x, size_t n);
+    /*
+     * The int8 matrix multiply (te_linear_q8_with): rows of x quantized by
+     * te_quantize_q8, `qx` (rows x in_dim) with scales `sx` (rows x
+     * in_dim / group_size), times int8 weight rows `w` (n_out x in_dim) with
+     * scales `sw` (n_out x in_dim / group_size):
+     *   y[r * y_stride + j] = bias[j] + sum over groups g of
+     *       (float)(sum over i in g of qx[r][i] * w[j][i]) * (sx[r][g] * sw[j][g])
+     * The integer sums are exact and the float steps are done in that order,
+     * one statement at a time, so every kernel set gives the same results.
+     */
+    void (*linear_q8_block)(float *y, size_t y_stride, const int8_t *qx, const float *sx,
+                            const int8_t *w, const float *sw, const float *bias, size_t rows,
+                            size_t in_dim, size_t n_out, size_t group_size);
 } te_kernels;
 
 /*
@@ -119,20 +132,34 @@ void te_linear_with(const te_kernels *k, float *y, const float *x, const float *
                     const float *bias, size_t rows, size_t in_dim, size_t out_dim, size_t o_begin,
                     size_t o_end);
 
-/* Floats of scratch memory that te_linear_q8_with needs for rows of `in_dim` values. */
-size_t te_q8_scratch_floats(size_t in_dim);
+/*
+ * Quantizes `rows` rows of `n` floats to int8 for te_linear_q8_with, with
+ * one scale per group of `group_size` values (group_size divides n): the
+ * group's largest absolute value divided by 127. Each value becomes
+ * x * (127 / max) rounded to the nearest integer, halves away from zero, so
+ * it lies in [-127, 127] and stands for q * scale. A group of zeros gets
+ * scale 0 and zeros. `q` is rows x n and `scales` rows x (n / group_size).
+ */
+void te_quantize_q8(int8_t *q, float *scales, const float *x, size_t rows, size_t n,
+                    size_t group_size);
 
 /*
- * te_linear_with for int8 weights, where w[o][i] stands for
- * w[o][i] * scales[o][i / group_size]; `scales` is out_dim x
- * (in_dim / group_size) and group_size divides in_dim. Each block of weight
- * rows is converted to floats in `scratch` (te_q8_scratch_floats floats),
- * computing each product in single precision, and multiplied as float
- * weights, so every input row reuses the conversion.
+ * Computes outputs o_begin <= o < o_end of the int8 matrix multiply with
+ * kernel set `k` (see linear_q8_block), one block of outputs at a time.
+ * `w` is out_dim x in_dim int8 weights with scales `sw`, out_dim x
+ * (in_dim / group_size); `qx` and `sx` come from te_quantize_q8 with the
+ * same group size.
  */
-void te_linear_q8_with(const te_kernels *k, float *y, const float *x, const int8_t *w,
-                       const float *scales, size_t group_size, const float *bias, size_t rows,
-                       size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end, float *scratch);
+void te_linear_q8_with(const te_kernels *k, float *y, const int8_t *qx, const float *sx,
+                       const int8_t *w, const float *sw, size_t group_size, const float *bias,
+                       size_t rows, size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end);
+
+/*
+ * One output of linear_q8_block, as every kernel set computes it: the
+ * reference for the SIMD versions and their leftover outputs.
+ */
+float te_dot_q8(const int8_t *qx, const float *sx, const int8_t *w, const float *sw, size_t in_dim,
+                size_t group_size);
 
 /* The scalar functions above, as a kernel set. */
 extern const te_kernels te_kernels_scalar;
@@ -143,6 +170,21 @@ extern const te_kernels te_kernels_scalar;
 extern const te_kernels te_kernels_avx2;
 /* Whether the CPU and the operating system support AVX2 and FMA. */
 int te_cpu_has_avx2(void);
+#endif
+
+#if defined(TE_HAVE_AVXVNNI) && defined(TE_KERNELS_AVX2)
+#define TE_KERNELS_AVXVNNI 1
+/*
+ * The AVX2 set with an int8 matrix multiply that uses AVX-VNNI
+ * (src/kernels_avxvnni.c); only for CPUs where te_cpu_has_avxvnni() is true.
+ */
+extern const te_kernels te_kernels_avxvnni;
+/* Whether the CPU supports AVX-VNNI, as well as AVX2 and FMA. */
+int te_cpu_has_avxvnni(void);
+/* The linear_q8_block of te_kernels_avxvnni. */
+void te_linear_q8_block_avxvnni(float *y, size_t y_stride, const int8_t *qx, const float *sx,
+                                const int8_t *w, const float *sw, const float *bias, size_t rows,
+                                size_t in_dim, size_t n_out, size_t group_size);
 #endif
 
 #if defined(TE_HAVE_NEON) && (defined(__aarch64__) || defined(_M_ARM64))

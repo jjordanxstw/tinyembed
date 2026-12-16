@@ -98,6 +98,29 @@ if(TINYEMBED_SIMD AND CMAKE_SIZEOF_VOID_P EQUAL 8)
         else()
             set_source_files_properties(src/kernels_avx2.c PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
         endif()
+        # The int8 matrix multiply with AVX-VNNI, where the compiler supports it.
+        include(CheckCSourceCompiles)
+        if(MSVC)
+            set(CMAKE_REQUIRED_FLAGS /arch:AVX2)
+            set(tinyembed_vnni_options /arch:AVX2)
+        else()
+            set(CMAKE_REQUIRED_FLAGS "-mavx2 -mfma -mavxvnni")
+            set(tinyembed_vnni_options "-mavx2;-mfma;-mavxvnni")
+        endif()
+        check_c_source_compiles("
+            #include <immintrin.h>
+            int main(void) {
+                __m256i a = _mm256_setzero_si256();
+                a = _mm256_dpbusd_avx_epi32(a, a, a);
+                return _mm256_cvtsi256_si32(a);
+            }" TINYEMBED_HAVE_AVXVNNI)
+        unset(CMAKE_REQUIRED_FLAGS)
+        if(TINYEMBED_HAVE_AVXVNNI)
+            target_sources(tinyembed_kernels PRIVATE src/kernels_avxvnni.c)
+            target_compile_definitions(tinyembed_kernels PUBLIC TE_HAVE_AVXVNNI)
+            set_source_files_properties(src/kernels_avxvnni.c PROPERTIES
+                COMPILE_OPTIONS "${tinyembed_vnni_options}")
+        endif()
     elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
         target_sources(tinyembed_kernels PRIVATE src/kernels_neon.c)
         target_compile_definitions(tinyembed_kernels PUBLIC TE_HAVE_NEON)

@@ -290,52 +290,100 @@ static void check_kernel_set(const te_kernels *k) {
     }
 }
 
-/* Scratch for te_linear_q8_with, enough for the rows used here. */
-static float q8_scratch[65536];
+/* te_quantize_q8: scales, rounding of halves away from zero, zero groups. */
+static void test_quantize_q8(void) {
+    const float x[] = {1.0f, -2.0f, 0.5f, 2.0f, 127.0f, 2.5f, -2.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    int8_t q[12];
+    float scales[3];
+    te_quantize_q8(q, scales, x, 1, 12, 4);
+    /* Group 0: max 2, so x * 63.5. */
+    CHECK(scales[0] == 2.0f / 127.0f);
+    CHECK(q[0] == 64 && q[1] == -127 && q[2] == 32 && q[3] == 127);
+    /* Group 1: max 127, so halves round away from zero. */
+    CHECK(scales[1] == 1.0f);
+    CHECK(q[4] == 127 && q[5] == 3 && q[6] == -3 && q[7] == 0);
+    /* Group 2: zeros. */
+    CHECK(scales[2] == 0.0f);
+    CHECK(q[8] == 0 && q[11] == 0);
 
-/* Int8 matrix multiply: SIMD matches scalar within rounding, and splits do not change outputs. */
+    /* Random rows: every value is within half a step of q * scale. */
+    enum { N = 256, GROUP = 64 };
+    static float row[2 * N];
+    static int8_t qr[2 * N];
+    float sr[2 * N / GROUP];
+    for (size_t i = 0; i < 2 * N; i++) {
+        row[i] = 3.0f * uniform();
+    }
+    te_quantize_q8(qr, sr, row, 2, N, GROUP);
+    for (size_t i = 0; i < 2 * N; i++) {
+        const float scale = sr[i / GROUP];
+        CHECK(qr[i] >= -127 && qr[i] <= 127);
+        CHECK_NEAR(row[i], (float)qr[i] * scale, 0.5 * scale * (1.0 + 1e-5));
+    }
+}
+
+/* Random int8 weights in [-128, 127], including -128, and positive scales. */
+static void fill_q8(int8_t *w, float *scales, size_t n, size_t n_scales) {
+    for (size_t i = 0; i < n; i++) {
+        w[i] = (int8_t)(i % 37 == 0 ? -128 : (int)(uniform() * 127.5f));
+    }
+    for (size_t i = 0; i < n_scales; i++) {
+        scales[i] = 0.01f * (uniform() + 1.5f);
+    }
+}
+
+/*
+ * Int8 matrix multiply: splits do not change outputs, every kernel set gives
+ * the scalar results bit for bit, and they match a double-precision sum.
+ */
 static void check_q8(const te_kernels *k) {
-    enum { IN = 48, OUT = 7 };
-    static float x[ROWS * IN], scales[OUT * IN], bias[OUT];
-    static int8_t w[OUT * IN];
+    enum { IN = 192, OUT = 7 };
+    static float x[ROWS * IN], sx[ROWS * IN], sw[OUT * IN], bias[OUT];
+    static int8_t qx[ROWS * IN], w[OUT * IN];
     for (size_t i = 0; i < ROWS * IN; i++) {
         x[i] = uniform();
-    }
-    for (size_t i = 0; i < OUT * IN; i++) {
-        w[i] = (int8_t)(uniform() * 127.0f);
     }
     for (size_t o = 0; o < OUT; o++) {
         bias[o] = uniform();
     }
-    CHECK(te_q8_scratch_floats(48) <= sizeof q8_scratch / sizeof q8_scratch[0]);
-    const size_t group_sizes[] = {4, 8, 16, 48};
-    for (size_t g = 0; g < sizeof group_sizes / sizeof group_sizes[0]; g++) {
-        const size_t group = group_sizes[g];
-        for (size_t i = 0; i < OUT * (IN / group); i++) {
-            scales[i] = 0.01f * (uniform() + 1.0f);
-        }
+    const size_t group_sizes[] = {16, 32, 48, 64, 192};
+    for (size_t gi = 0; gi < sizeof group_sizes / sizeof group_sizes[0]; gi++) {
+        const size_t group = group_sizes[gi], n_groups = IN / group;
+        te_quantize_q8(qx, sx, x, ROWS, IN, group);
+        fill_q8(w, sw, OUT * IN, OUT * n_groups);
         float whole[ROWS * OUT], parts[ROWS * OUT], scalar[ROWS * OUT];
-        te_linear_q8_with(k, whole, x, w, scales, group, bias, ROWS, IN, OUT, 0, OUT, q8_scratch);
-        te_linear_q8_with(k, parts, x, w, scales, group, bias, ROWS, IN, OUT, 0, 2, q8_scratch);
-        te_linear_q8_with(k, parts, x, w, scales, group, bias, ROWS, IN, OUT, 2, 3, q8_scratch);
-        te_linear_q8_with(k, parts, x, w, scales, group, bias, ROWS, IN, OUT, 3, OUT, q8_scratch);
-        te_linear_q8_with(&te_kernels_scalar, scalar, x, w, scales, group, bias, ROWS, IN, OUT, 0,
-                          OUT, q8_scratch);
+        te_linear_q8_with(k, whole, qx, sx, w, sw, group, bias, ROWS, IN, OUT, 0, OUT);
+        te_linear_q8_with(k, parts, qx, sx, w, sw, group, bias, ROWS, IN, OUT, 0, 2);
+        te_linear_q8_with(k, parts, qx, sx, w, sw, group, bias, ROWS, IN, OUT, 2, 3);
+        te_linear_q8_with(k, parts, qx, sx, w, sw, group, bias, ROWS, IN, OUT, 3, OUT);
+        te_linear_q8_with(&te_kernels_scalar, scalar, qx, sx, w, sw, group, bias, ROWS, IN, OUT, 0,
+                          OUT);
         CHECK(memcmp(whole, parts, sizeof whole) == 0);
-        for (size_t i = 0; i < ROWS * OUT; i++) {
-            CHECK_NEAR(whole[i], scalar[i], 1e-5);
+        CHECK(memcmp(whole, scalar, sizeof whole) == 0);
+        for (size_t r = 0; r < ROWS; r++) {
+            for (size_t o = 0; o < OUT; o++) {
+                double want = bias[o];
+                for (size_t g = 0; g < n_groups; g++) {
+                    long isum = 0;
+                    for (size_t i = g * group; i < (g + 1) * group; i++) {
+                        isum += (long)qx[r * IN + i] * w[o * IN + i];
+                    }
+                    want += (double)isum * sx[r * n_groups + g] * sw[o * n_groups + g];
+                }
+                CHECK_NEAR(whole[r * OUT + o], want, 1e-5 * (1.0 + fabs(want)));
+            }
         }
     }
 
-    /* By hand: x = (1, 2, -1, 0.5), w = (2, -3, 4, 10) in two groups with scales 0.5 and 0.25:
-     * 0.5 * (2 - 6) + 0.25 * (-4 + 5) + bias 1 = -0.75. */
-    const float x2[] = {1.0f, 2.0f, -1.0f, 0.5f};
+    /* By hand, groups of 2: (1*2 + 2*-3) * (0.5*1) + (-1*4 + 3*10) * (0.25*2) + 1 = 12. */
+    const int8_t qx2[] = {1, 2, -1, 3};
+    const float sx2[] = {0.5f, 0.25f};
     const int8_t w2[] = {2, -3, 4, 10};
-    const float s2[] = {0.5f, 0.25f};
+    const float sw2[] = {1.0f, 2.0f};
     const float b2[] = {1.0f};
     float y2 = 0.0f;
-    te_linear_q8_with(k, &y2, x2, w2, s2, 2, b2, 1, 4, 1, 0, 1, q8_scratch);
-    CHECK_NEAR(y2, -0.75, 0.0);
+    te_linear_q8_with(k, &y2, qx2, sx2, w2, sw2, 2, b2, 1, 4, 1, 0, 1);
+    CHECK(y2 == 12.0f);
 }
 
 /*
@@ -365,30 +413,27 @@ static void check_blocks(const te_kernels *k) {
 }
 
 /*
- * Int8 weights give exactly what their float values give, also across output
- * blocks: te_linear_q8_with converts a block, then runs the float kernels.
+ * Int8 rows long enough that a block holds only 28 outputs: the multiply
+ * crosses block boundaries inside the ranges it is given, ends on a partial
+ * tile, and still gives the scalar results.
  */
 static void check_q8_blocks(const te_kernels *k) {
-    enum { IN = 40000, OUT = 11, GROUP = 64 };
-    static float x[2 * IN], dequantized[OUT * IN], scales[OUT * (IN / GROUP)];
-    static float y_q8[2 * OUT], y_f32[2 * OUT];
-    static int8_t w[OUT * IN];
-    static float scratch[4 * IN];
-    CHECK(te_q8_scratch_floats(IN) <= sizeof scratch / sizeof scratch[0]);
+    enum { IN = 4096, OUT = 75, GROUP = 64 };
+    static float x[2 * IN], sx[2 * IN / GROUP], sw[OUT * IN / GROUP];
+    static int8_t qx[2 * IN], w[OUT * IN];
+    static float y[2 * OUT], parts[2 * OUT], scalar[2 * OUT];
+    CHECK(te_output_block(IN, sizeof(int8_t)) == 28);
     for (size_t i = 0; i < 2 * IN; i++) {
         x[i] = uniform();
     }
-    for (size_t i = 0; i < OUT * (IN / GROUP); i++) {
-        scales[i] = 0.01f * (uniform() + 1.5f);
-    }
-    for (size_t i = 0; i < OUT * IN; i++) {
-        w[i] = (int8_t)(uniform() * 127.0f);
-        dequantized[i] = (float)w[i] * scales[i / GROUP];
-    }
-    te_linear_q8_with(k, y_q8, x, w, scales, GROUP, NULL, 2, IN, OUT, 0, 5, scratch);
-    te_linear_q8_with(k, y_q8, x, w, scales, GROUP, NULL, 2, IN, OUT, 5, OUT, scratch);
-    te_linear_with(k, y_f32, x, dequantized, NULL, 2, IN, OUT, 0, OUT);
-    CHECK(memcmp(y_q8, y_f32, sizeof y_q8) == 0);
+    te_quantize_q8(qx, sx, x, 2, IN, GROUP);
+    fill_q8(w, sw, OUT * IN, OUT * (IN / GROUP));
+    te_linear_q8_with(k, y, qx, sx, w, sw, GROUP, NULL, 2, IN, OUT, 0, OUT);
+    te_linear_q8_with(k, parts, qx, sx, w, sw, GROUP, NULL, 2, IN, OUT, 0, 37);
+    te_linear_q8_with(k, parts, qx, sx, w, sw, GROUP, NULL, 2, IN, OUT, 37, OUT);
+    te_linear_q8_with(&te_kernels_scalar, scalar, qx, sx, w, sw, GROUP, NULL, 2, IN, OUT, 0, OUT);
+    CHECK(memcmp(y, parts, sizeof y) == 0);
+    CHECK(memcmp(y, scalar, sizeof y) == 0);
 }
 
 static void test_simd(void) {
@@ -412,10 +457,19 @@ static void test_simd(void) {
 #if defined(TE_KERNELS_AVX2)
     if (te_cpu_has_avx2()) {
         check_q8(&te_kernels_avx2);
+        check_q8_blocks(&te_kernels_avx2);
+    }
+#endif
+#if defined(TE_KERNELS_AVXVNNI)
+    if (te_cpu_has_avxvnni()) {
+        check_kernel_set(&te_kernels_avxvnni);
+        check_q8(&te_kernels_avxvnni);
+        check_q8_blocks(&te_kernels_avxvnni);
     }
 #endif
 #if defined(TE_KERNELS_NEON)
     check_q8(&te_kernels_neon);
+    check_q8_blocks(&te_kernels_neon);
 #endif
     printf("SIMD kernels %s; selected: %s\n", tested ? "tested" : "not available",
            te_kernels_select()->name);
@@ -428,6 +482,7 @@ int main(int argc, char **argv) {
         return TEST_EXIT_CODE();
     }
     test_simd();
+    test_quantize_q8();
     test_dot();
     test_linear();
     test_axpy_and_add();

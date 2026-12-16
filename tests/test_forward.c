@@ -2,7 +2,9 @@
  * Runs the forward pass on the fixture model, with small pseudo-random
  * weights in f32 and in int8, and compares it with a plain double-precision
  * implementation of the same equations (docs/forward-pass.md) written here
- * independently: full attention matrices, no packing, no kernels. Also checks
+ * independently: full attention matrices, no packing, no kernels. For int8
+ * matrices the reference quantizes their input rows too, by the rule of
+ * te_quantize_q8 (ADR 0014). Also checks
  * batching, truncation, the position offset and argument errors.
  *
  * The fixture vocabulary is
@@ -130,6 +132,60 @@ static void ref_linear(double *y, const double *x, const float *w, const float *
 }
 
 /*
+ * Group size of an int8 matrix of layer `layer`, from the shapes of its
+ * values and scales, or 0 if it is f32.
+ */
+static size_t q8_group(const te_model *model, unsigned layer, const char *suffix) {
+    char name[96];
+    const te_tensor *t = NULL;
+    const te_tensor *scales = NULL;
+    snprintf(name, sizeof name, "encoder.layer.%u.%s", layer, suffix);
+    if (te_model_find_tensor(model, name, &t) != TE_OK || t->dtype != TE_DTYPE_I8) {
+        return 0;
+    }
+    snprintf(name, sizeof name, "encoder.layer.%u.%s.scale", layer, suffix);
+    if (te_model_find_tensor(model, name, &scales) != TE_OK) {
+        FAIL(name);
+        return 0;
+    }
+    return (size_t)t->shape[1] / scales->shape[1];
+}
+
+/*
+ * The dense layer "<prefix>.weight" and "<prefix>.bias" of layer `l`. If its
+ * weight is int8, every input row is first replaced by its quantized values,
+ * q * scale, rounded as te_quantize_q8 does in single precision.
+ */
+static void ref_dense(const te_model *model, double *y, const double *x, unsigned l,
+                      const char *prefix, size_t n, size_t in, size_t out) {
+    static double xq[MAX_TOKENS * INTER];
+    char weight[64], bias[64];
+    snprintf(weight, sizeof weight, "%s.weight", prefix);
+    snprintf(bias, sizeof bias, "%s.bias", prefix);
+    const size_t group = q8_group(model, l, weight);
+    if (group > 0) {
+        for (size_t t = 0; t < n; t++) {
+            for (size_t g = 0; g < in / group; g++) {
+                const double *v = x + t * in + g * group;
+                float max = 0.0f;
+                for (size_t i = 0; i < group; i++) {
+                    max = fmaxf(max, fabsf((float)v[i]));
+                }
+                const float scale = max / 127.0f;
+                const float inv = max > 0.0f ? 127.0f / max : 0.0f;
+                for (size_t i = 0; i < group; i++) {
+                    const float s = (float)v[i] * inv;
+                    const int q = (int)(s + copysignf(0.5f, s));
+                    xq[t * in + g * group + i] = (double)q * scale;
+                }
+            }
+        }
+        x = xq;
+    }
+    ref_linear(y, x, layer_tensor(model, l, weight), layer_tensor(model, l, bias), n, in, out);
+}
+
+/*
  * The encoder on one sequence, in double precision. Writes the hidden state
  * after the embeddings and after each block to `states` (N_HIDDEN_STATES x n x H).
  */
@@ -154,12 +210,9 @@ static void ref_forward(const te_model *model, const int32_t *ids, size_t n, dou
     memcpy(states, x, n * H * sizeof *x);
 
     for (unsigned l = 0; l < FX_N_LAYERS; l++) {
-        ref_linear(q, x, layer_tensor(model, l, "attention.self.query.weight"),
-                   layer_tensor(model, l, "attention.self.query.bias"), n, H, H);
-        ref_linear(k, x, layer_tensor(model, l, "attention.self.key.weight"),
-                   layer_tensor(model, l, "attention.self.key.bias"), n, H, H);
-        ref_linear(v, x, layer_tensor(model, l, "attention.self.value.weight"),
-                   layer_tensor(model, l, "attention.self.value.bias"), n, H, H);
+        ref_dense(model, q, x, l, "attention.self.query", n, H, H);
+        ref_dense(model, k, x, l, "attention.self.key", n, H, H);
+        ref_dense(model, v, x, l, "attention.self.value", n, H, H);
         for (size_t head = 0; head < FX_N_HEADS; head++) {
             const size_t col = head * HEAD_SIZE;
             for (size_t i = 0; i < n; i++) {
@@ -186,21 +239,18 @@ static void ref_forward(const te_model *model, const int32_t *ids, size_t n, dou
                 }
             }
         }
-        ref_linear(res, att, layer_tensor(model, l, "attention.output.dense.weight"),
-                   layer_tensor(model, l, "attention.output.dense.bias"), n, H, H);
+        ref_dense(model, res, att, l, "attention.output.dense", n, H, H);
         for (size_t i = 0; i < n * H; i++) {
             res[i] += x[i];
         }
         ref_layer_norm(res, n, layer_tensor(model, l, "attention.output.LayerNorm.weight"),
                        layer_tensor(model, l, "attention.output.LayerNorm.bias"), eps);
 
-        ref_linear(mid, res, layer_tensor(model, l, "intermediate.dense.weight"),
-                   layer_tensor(model, l, "intermediate.dense.bias"), n, H, INTER);
+        ref_dense(model, mid, res, l, "intermediate.dense", n, H, INTER);
         for (size_t i = 0; i < n * INTER; i++) {
             mid[i] = mid[i] * 0.5 * (1.0 + erf(mid[i] / sqrt(2.0)));
         }
-        ref_linear(x, mid, layer_tensor(model, l, "output.dense.weight"),
-                   layer_tensor(model, l, "output.dense.bias"), n, INTER, H);
+        ref_dense(model, x, mid, l, "output.dense", n, INTER, H);
         for (size_t i = 0; i < n * H; i++) {
             x[i] += res[i];
         }
@@ -415,10 +465,11 @@ static void test_threads(void) {
 }
 
 /*
- * Int8 weights, with groups of 4 (the scalar kernel in every build) and 8
- * (SIMD kernels too): the forward pass matches the reference on the
- * dequantized weights, stays close to the f32 model, and does not depend on
- * the thread count.
+ * Int8 weights, with groups of 4 and 8: the forward pass matches the
+ * reference, which quantizes the input rows of int8 matrices as the library
+ * does, stays close to the f32 model, and does not depend on the thread
+ * count. The SIMD int8 kernels need groups of 16 or 32 and are checked
+ * against the scalar one in test_kernels.
  */
 static void test_quantized(void) {
     const uint32_t group_sizes[] = {4, 8};
@@ -483,7 +534,7 @@ static void test_context_arguments(void) {
     CHECK_EQ_INT(te_context_max_tokens(NULL), 0);
     const char *kernels = te_context_kernels(ctx);
     CHECK(strcmp(kernels, "scalar") == 0 || strcmp(kernels, "avx2") == 0 ||
-          strcmp(kernels, "neon") == 0);
+          strcmp(kernels, "avxvnni") == 0 || strcmp(kernels, "neon") == 0);
     CHECK(strcmp(te_context_kernels(NULL), "") == 0);
     te_context_free(NULL);
 }

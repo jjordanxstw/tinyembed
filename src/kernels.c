@@ -107,31 +107,75 @@ void te_linear(float *y, const float *x, const float *w, const float *bias, size
     te_linear_columns(y, x, w, bias, rows, in_dim, out_dim, 0, out_dim);
 }
 
-size_t te_q8_scratch_floats(size_t in_dim) {
-    return te_output_block(in_dim, sizeof(float)) * in_dim;
+void te_quantize_q8(int8_t *q, float *scales, const float *x, size_t rows, size_t n,
+                    size_t group_size) {
+    const size_t n_groups = n / group_size;
+    for (size_t r = 0; r < rows; r++) {
+        for (size_t g = 0; g < n_groups; g++) {
+            const float *v = x + r * n + g * group_size;
+            int8_t *out = q + r * n + g * group_size;
+            float max = 0.0f;
+            for (size_t i = 0; i < group_size; i++) {
+                const float a = fabsf(v[i]);
+                max = a > max ? a : max;
+            }
+            scales[r * n_groups + g] = max / 127.0f;
+            const float inv = max > 0.0f ? 127.0f / max : 0.0f;
+            /*
+             * Halves away from zero: add 0.5 with the sign of s, then truncate.
+             * Without branches, compilers vectorize the loop.
+             */
+            for (size_t i = 0; i < group_size; i++) {
+                const float s = v[i] * inv;
+                int value = (int)(s + copysignf(0.5f, s));
+                value = value > 127 ? 127 : value;
+                value = value < -127 ? -127 : value;
+                out[i] = (int8_t)value;
+            }
+        }
+    }
 }
 
-void te_linear_q8_with(const te_kernels *k, float *y, const float *x, const int8_t *w,
-                       const float *scales, size_t group_size, const float *bias, size_t rows,
-                       size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end,
-                       float *scratch) {
-    const size_t block = te_output_block(in_dim, sizeof(float));
+float te_dot_q8(const int8_t *qx, const float *sx, const int8_t *w, const float *sw, size_t in_dim,
+                size_t group_size) {
+    const size_t n_groups = in_dim / group_size;
+    float sum = 0.0f;
+    for (size_t g = 0; g < n_groups; g++) {
+        int32_t isum = 0;
+        for (size_t i = g * group_size; i < (g + 1) * group_size; i++) {
+            isum += (int32_t)qx[i] * w[i];
+        }
+        /* One operation per statement, so that no compiler fuses them. */
+        const float scale = sx[g] * sw[g];
+        const float term = (float)isum * scale;
+        sum = sum + term;
+    }
+    return sum;
+}
+
+/* The scalar linear_q8_block: every output is te_dot_q8 plus the bias. */
+static void linear_q8_block_scalar(float *y, size_t y_stride, const int8_t *qx, const float *sx,
+                                   const int8_t *w, const float *sw, const float *bias, size_t rows,
+                                   size_t in_dim, size_t n_out, size_t group_size) {
+    const size_t n_groups = in_dim / group_size;
+    for (size_t r = 0; r < rows; r++) {
+        for (size_t j = 0; j < n_out; j++) {
+            const float sum = te_dot_q8(qx + r * in_dim, sx + r * n_groups, w + j * in_dim,
+                                        sw + j * n_groups, in_dim, group_size);
+            y[r * y_stride + j] = bias != NULL ? sum + bias[j] : sum;
+        }
+    }
+}
+
+void te_linear_q8_with(const te_kernels *k, float *y, const int8_t *qx, const float *sx,
+                       const int8_t *w, const float *sw, size_t group_size, const float *bias,
+                       size_t rows, size_t in_dim, size_t out_dim, size_t o_begin, size_t o_end) {
+    const size_t block = te_output_block(in_dim, sizeof(int8_t));
     const size_t n_groups = in_dim / group_size;
     for (size_t ob = o_begin; ob < o_end; ob += block) {
         const size_t n = o_end - ob < block ? o_end - ob : block;
-        for (size_t j = 0; j < n; j++) {
-            const int8_t *q = w + (ob + j) * in_dim;
-            const float *s = scales + (ob + j) * n_groups;
-            float *out = scratch + j * in_dim;
-            for (size_t g = 0; g < n_groups; g++) {
-                const float scale = s[g];
-                for (size_t i = g * group_size; i < (g + 1) * group_size; i++) {
-                    out[i] = (float)q[i] * scale;
-                }
-            }
-        }
-        k->linear_block(y + ob, out_dim, x, scratch, bias != NULL ? bias + ob : NULL, rows, in_dim,
-                        n);
+        k->linear_q8_block(y + ob, out_dim, qx, sx, w + ob * in_dim, sw + ob * n_groups,
+                           bias != NULL ? bias + ob : NULL, rows, in_dim, n, group_size);
     }
 }
 
@@ -208,8 +252,8 @@ void te_l2_normalize(float *x, size_t n) {
     }
 }
 
-const te_kernels te_kernels_scalar = {"scalar", te_dot,  linear_block_scalar,
-                                      te_axpy,  te_gelu, te_softmax};
+const te_kernels te_kernels_scalar = {"scalar", te_dot,     linear_block_scalar,   te_axpy,
+                                      te_gelu,  te_softmax, linear_q8_block_scalar};
 
 #if defined(TE_KERNELS_AVX2)
 int te_cpu_has_avx2(void) {
@@ -252,12 +296,44 @@ int te_cpu_has_avx2(void) {
 }
 #endif
 
+#if defined(TE_KERNELS_AVXVNNI)
+int te_cpu_has_avxvnni(void) {
+    if (!te_cpu_has_avx2()) {
+        return 0;
+    }
+    /* CPUID leaf 7, subleaf 1: EAX bit 4 is AVX-VNNI. */
+#if defined(_MSC_VER)
+    int r[4];
+    __cpuidex(r, 7, 0);
+    if (r[0] < 1) {
+        return 0;
+    }
+    __cpuidex(r, 7, 1);
+    const unsigned int leaf7_1_eax = (unsigned int)r[0];
+#else
+    unsigned int a, b, c, d;
+    __cpuid_count(7, 0, a, b, c, d);
+    if (a < 1) {
+        return 0;
+    }
+    __cpuid_count(7, 1, a, b, c, d);
+    const unsigned int leaf7_1_eax = a;
+#endif
+    return (leaf7_1_eax & (1u << 4)) != 0;
+}
+#endif
+
 const te_kernels *te_kernels_select(void) {
     const te_kernels *best = &te_kernels_scalar;
 #if defined(TE_KERNELS_AVX2)
     if (te_cpu_has_avx2()) {
         best = &te_kernels_avx2;
     }
+#if defined(TE_KERNELS_AVXVNNI)
+    if (te_cpu_has_avxvnni()) {
+        best = &te_kernels_avxvnni;
+    }
+#endif
 #elif defined(TE_KERNELS_NEON)
     best = &te_kernels_neon;
 #endif

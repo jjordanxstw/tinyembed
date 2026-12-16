@@ -15,12 +15,22 @@
  * eight values at a time: the same multiplications, additions and divisions
  * in the same order, never fused, so every value is bit for bit the scalar
  * result. Leftover values go through the scalar functions.
+ *
+ * The int8 matrix multiply (kernels_q8_x86.h) multiplies 32 byte pairs at a
+ * time with maddubs, which needs one unsigned operand: |w| times x with the
+ * sign of w. Its pairs of products stay below 2^15, so nothing saturates.
  */
 #include "kernels.h"
 
 #if defined(TE_KERNELS_AVX2)
 
 #include <immintrin.h>
+
+#define Q8_ACC(acc, absw, x, w)                                                                    \
+    ((acc) = _mm256_add_epi32(                                                                     \
+         (acc), _mm256_madd_epi16(_mm256_maddubs_epi16((absw), _mm256_sign_epi8((x), (w))),        \
+                                  _mm256_set1_epi16(1))))
+#include "kernels_q8_x86.h"
 
 static inline float hsum(__m256 v) {
     __m128 sum = _mm_add_ps(_mm256_castps256_ps128(v), _mm256_extractf128_ps(v, 1));
@@ -260,8 +270,15 @@ static void softmax_avx2(float *x, size_t n) {
 #undef ADD
 #undef SUB
 
-const te_kernels te_kernels_avx2 = {"avx2",    dot_avx2,  linear_block_avx2,
-                                    axpy_avx2, gelu_avx2, softmax_avx2};
+const te_kernels te_kernels_avx2 = {"avx2",    dot_avx2,     linear_block_avx2, axpy_avx2,
+                                    gelu_avx2, softmax_avx2, q8_linear_block};
+
+#if defined(TE_KERNELS_AVXVNNI)
+/* The same set with the int8 matrix multiply of kernels_avxvnni.c. */
+const te_kernels te_kernels_avxvnni = {
+    "avxvnni", dot_avx2,     linear_block_avx2,         axpy_avx2,
+    gelu_avx2, softmax_avx2, te_linear_q8_block_avxvnni};
+#endif
 
 #else
 /* ISO C does not allow an empty file. */
