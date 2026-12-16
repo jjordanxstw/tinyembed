@@ -11,11 +11,11 @@ vector is written from scratch, so every step can be inspected, tested and
 optimised.
 
 > **Status:** Phases 1 to 5 are done: export (fp32 or int8), tokenizer,
-> forward pass matching PyTorch to within 2e-7 per embedding value, threads
-> and AVX2/NEON kernels, a CMake package, and examples in Go and Python.
-> [v0.1.0](https://github.com/jjordanxstw/tinyembed/releases/tag/v0.1.0) has
-> prebuilt libraries for Linux, macOS and Windows. The version is still 0.x,
-> so a minor release may change the API ([docs/abi.md](docs/abi.md)).
+> forward pass matching PyTorch to within 2e-7 per embedding value, threads,
+> AVX2, AVX-VNNI and NEON kernels, a CMake package, and examples in Go and
+> Python. [v0.2.0](https://github.com/jjordanxstw/tinyembed/releases/tag/v0.2.0)
+> has prebuilt libraries for Linux, macOS and Windows. The version is still
+> 0.x, so a minor release may change the API ([docs/abi.md](docs/abi.md)).
 
 ## Why
 
@@ -41,6 +41,39 @@ The first target model is
 [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small)
 (MIT license): a 12-layer encoder that produces 384-dimensional embeddings
 and supports Thai, English and about 100 other languages.
+
+Its speed in tokens per second, on one thread of an Intel Core i5-12500H
+laptop (higher is faster; all numbers and the method are in
+[docs/benchmarks.md](docs/benchmarks.md)):
+
+| Engine | One text at a time | 16 texts of mixed lengths |
+|---|---:|---:|
+| tinyembed fp32 | 1,324 | 1,466 (one packed call) |
+| tinyembed int8 | 2,171 | 2,318 (one packed call) |
+| ONNX Runtime fp32 | 1,876 | 1,597 (length-sorted groups of 4) |
+| ONNX Runtime int8 | 4,412 | 3,557 (length-sorted groups of 4) |
+| PyTorch fp32 | 1,423 | 1,452 (length-sorted groups of 4) |
+
+## Quick start
+
+Embed text with a prebuilt command-line tool in three steps (Linux x86-64
+shown; the [release](https://github.com/jjordanxstw/tinyembed/releases/latest)
+also has ARM64 Linux, macOS and Windows archives):
+
+```bash
+# 1. The tool: unpack the release archive
+curl -LO https://github.com/jjordanxstw/tinyembed/releases/download/v0.2.0/tinyembed-0.2.0-linux-x86_64-static.tar.gz
+tar xzf tinyembed-0.2.0-linux-x86_64-static.tar.gz
+
+# 2. The model: export multilingual-e5-small from Hugging Face (needs uv;
+#    downloads about 470 MB once and writes a 125 MiB int8 file)
+git clone https://github.com/jjordanxstw/tinyembed
+uv run --project tinyembed/tools tinyembed/tools/export_model.py --quantize int8 --output e5-small-q8.temb
+
+# 3. Embed: one line of 384 numbers per text
+./tinyembed-0.2.0-linux-x86_64-static/bin/tinyembed-cli embed e5-small-q8.temb \
+    "query: how do I reset my password?" "passage: เปลี่ยนรหัสผ่านได้ที่หน้าตั้งค่า"
+```
 
 ## Usage
 
@@ -157,7 +190,7 @@ With CMake, find the package and link the imported target
 ([examples/cmake](examples/cmake)):
 
 ```cmake
-find_package(tinyembed 0.1 REQUIRED)   # with -DCMAKE_PREFIX_PATH=/opt/tinyembed
+find_package(tinyembed 0.2 REQUIRED)   # with -DCMAKE_PREFIX_PATH=/opt/tinyembed
 target_link_libraries(my_program PRIVATE tinyembed::tinyembed)
 ```
 
